@@ -1,107 +1,173 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { q, migrate } = require('./lib/db');
 const { TYPES } = require('./lib/presets');
-const { enc } = require('./lib/crypto');
+const S = require('./lib/settings');
 const int = require('./lib/integrations');
-const S = require('./lib/services');
+const SV = require('./lib/services');
+const landing = require('./lib/landing');
+const { SECRET, httpErr, h, sign, auth, requireAdmin, invalidateUser } = require('./lib/auth');
 const { runAutopilot, tick, startScheduler } = require('./lib/autopilot');
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '1mb' }));
-const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) console.warn('Set JWT_SECRET in production!');
 
-const httpErr = (status, message) => Object.assign(new Error(message), { status });
-const h = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(e => {
-  console.error(e.message);
-  res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong. Try again.' });
-});
+const baseUrl = req => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
 const hits = new Map();
 const limit = (key, max, ms) => (req, res, next) => {
   const k = key + req.ip, now = Date.now(), a = (hits.get(k) || []).filter(t => now - t < ms);
   if (a.length >= max) return res.status(429).json({ error: 'Too many requests. Try later.' });
   a.push(now); hits.set(k, a); next();
 };
-const sign = u => jwt.sign({ id: u.id, email: u.email }, SECRET, { expiresIn: '30d' });
-const auth = (req, res, next) => {
-  try { req.user = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), SECRET); next(); }
-  catch { res.status(401).json({ error: 'Please log in' }); }
-};
+setInterval(() => { const now = Date.now(); for (const [k, a] of hits) if (!a.some(t => now - t < 3600e3)) hits.delete(k); }, 600e3).unref();
+
+// ---------- activity log: every write, every failure ----------
+app.use('/api', (req, res, next) => {
+  const t = Date.now();
+  res.on('finish', () => {
+    if (req.method === 'GET' && res.statusCode < 400) return;
+    const p = req.originalUrl.split('?')[0], st = res.statusCode;
+    const type = p.startsWith('/api/auth') ? 'auth' : p.startsWith('/api/admin') ? 'admin' : p.startsWith('/api/public') ? 'public' : p.startsWith('/api/cron') ? 'cron' : 'api';
+    const meta = {};
+    if (type === 'auth' && req.body?.email) meta.email = String(req.body.email).toLowerCase().slice(0, 120);
+    if (req.logMeta) Object.assign(meta, req.logMeta);
+    q('insert into events(level,type,user_id,business_id,method,path,status,ip,ua,ms,meta) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+      [st >= 500 ? 'error' : st >= 400 ? 'warn' : 'info', type, req.user?.id || req.logUserId || null, req.biz?.id || null, req.method, p.slice(0, 200), st, req.ip, String(req.headers['user-agent'] || '').slice(0, 160), Date.now() - t, JSON.stringify(meta)]).catch(() => { });
+  });
+  next();
+});
+
 const biz = h(async (req, res, next) => {
   const { rows } = await q('select * from businesses where id=$1 and user_id=$2', [req.params.bid, req.user.id]);
   if (!rows[0]) throw httpErr(404, 'Business not found');
   req.biz = rows[0]; next();
 });
-const SECRET_KEYS = ['razorpay_key_secret', 'elevenlabs_key', 'serper_key'];
-const pub = b => {
-  const i = b.integrations || {};
-  return { ...b, integrations: {
-    razorpay: int.has(b, 'razorpay_key_secret', 'RAZORPAY_KEY_SECRET') && int.has(b, 'razorpay_key_id', 'RAZORPAY_KEY_ID'),
-    razorpay_key_id: i.razorpay_key_id || '', elevenlabs: int.has(b, 'elevenlabs_key', 'ELEVENLABS_API_KEY'),
-    elevenlabs_voice: i.elevenlabs_voice || '', serper: int.has(b, 'serper_key', 'SERPER_API_KEY'),
-    ai: !!process.env.ANTHROPIC_API_KEY
-  } };
-};
+const pub = b => { const { integrations, ...rest } = b; return rest; };
 const slugify = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) + '-' + Math.random().toString(36).slice(2, 6);
+const userOut = u => ({ id: u.id, email: u.email, name: u.name, role: u.role, avatar: u.avatar });
 
 app.get('/healthz', (req, res) => res.send('ok'));
+
+// ---------- public config ----------
+app.get('/api/public/config', h(async (req, res) => {
+  const [cfg, st, home] = await Promise.all([S.config(), int.status(), S.home()]);
+  res.json({ brand: home.brand, announcement: cfg.features.announcement, signup_enabled: cfg.features.signup_enabled, google: st.google && cfg.features.google_signup, maintenance: cfg.features.maintenance });
+}));
 
 // ---------- auth ----------
 app.post('/api/auth/register', limit('reg', 10, 3600e3), h(async (req, res) => {
   const { email, password, name } = req.body || {};
+  if (!(await S.config()).features.signup_enabled) throw httpErr(403, 'Sign-ups are closed right now.');
   if (!/^\S+@\S+\.\S+$/.test(email || '') || (password || '').length < 6) throw httpErr(400, 'Valid email and password (6+ characters) required');
+  if (email.toLowerCase() === ADMIN_EMAIL) throw httpErr(403, 'This email is reserved. Use Continue with Google.');
   try {
-    const { rows } = await q('insert into users(email,password_hash,name) values($1,$2,$3) returning id,email,name',
-      [email.toLowerCase(), await bcrypt.hash(password, 10), name || '']);
-    res.json({ token: sign(rows[0]), user: rows[0] });
+    const { rows } = await q('insert into users(email,password_hash,name,last_login_at) values($1,$2,$3,now()) returning id,email,name,role,avatar',
+      [email.toLowerCase(), await bcrypt.hash(password, 10), String(name || '').slice(0, 80)]);
+    req.logUserId = rows[0].id;
+    res.json({ token: sign(rows[0]), user: userOut(rows[0]) });
   } catch (e) { if (e.code === '23505') throw httpErr(409, 'Email already registered'); throw e; }
 }));
 app.post('/api/auth/login', limit('login', 20, 900e3), h(async (req, res) => {
   const { email, password } = req.body || {};
   const { rows } = await q('select * from users where email=$1', [(email || '').toLowerCase()]);
-  if (!rows[0] || !(await bcrypt.compare(password || '', rows[0].password_hash))) throw httpErr(401, 'Wrong email or password');
-  res.json({ token: sign(rows[0]), user: { id: rows[0].id, email: rows[0].email, name: rows[0].name } });
+  const u = rows[0];
+  if (!u || !(await bcrypt.compare(password || '', u.password_hash))) throw httpErr(401, 'Wrong email or password');
+  if (u.status !== 'active') throw httpErr(403, 'Your account is suspended. Please contact support.');
+  req.logUserId = u.id;
+  await q('update users set last_login_at=now() where id=$1', [u.id]);
+  res.json({ token: sign(u), user: userOut(u) });
 }));
-app.get('/api/me', auth, h(async (req, res) => {
-  const { rows } = await q('select id,email,name from users where id=$1', [req.user.id]);
-  if (!rows[0]) throw httpErr(401, 'Please log in');
-  res.json(rows[0]);
+app.post('/api/auth/password', auth, limit('pw', 10, 3600e3), h(async (req, res) => {
+  const { current, password } = req.body || {};
+  if ((password || '').length < 8) throw httpErr(400, 'New password must be 8+ characters');
+  const u = (await q('select * from users where id=$1', [req.user.id])).rows[0];
+  if (!u.google_sub && !(await bcrypt.compare(current || '', u.password_hash))) throw httpErr(400, 'Current password is wrong');
+  await q('update users set password_hash=$2 where id=$1', [u.id, await bcrypt.hash(password, 10)]);
+  res.json({ ok: true });
 }));
+app.get('/api/me', auth, h(async (req, res) => res.json(userOut(req.user))));
 app.get('/api/types', (req, res) => res.json(TYPES));
+
+// Google OAuth 2.0 (authorization-code flow, server side)
+app.get('/api/auth/google', h(async (req, res) => {
+  const id = await S.secret('google_client_id'), sec = await S.secret('google_client_secret');
+  if (!id || !sec || !(await S.config()).features.google_signup) return res.redirect('/app?error=' + encodeURIComponent('Google sign-in is not set up yet'));
+  const state = jwt.sign({ n: crypto.randomBytes(8).toString('hex') }, SECRET, { expiresIn: '10m' });
+  res.cookie('g_state', state, { httpOnly: true, sameSite: 'lax', secure: req.secure, maxAge: 600e3 });
+  const u = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  u.search = new URLSearchParams({ client_id: id, redirect_uri: baseUrl(req) + '/api/auth/google/callback', response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' }).toString();
+  res.redirect(u.toString());
+}));
+app.get('/api/auth/google/callback', limit('gcb', 30, 900e3), async (req, res) => {
+  const fail = m => res.redirect('/app?error=' + encodeURIComponent(m));
+  try {
+    const cookie = Object.fromEntries((req.headers.cookie || '').split(';').map(c => c.trim().split('=').map(decodeURIComponent)).filter(a => a[0]));
+    if (req.query.error) return fail('Google sign-in was cancelled');
+    if (!req.query.state || req.query.state !== cookie.g_state) return fail('Sign-in session expired. Try again.');
+    jwt.verify(req.query.state, SECRET);
+    const id = await S.secret('google_client_id'), sec = await S.secret('google_client_secret');
+    const tr = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(15000),
+      body: new URLSearchParams({ code: String(req.query.code || ''), client_id: id, client_secret: sec, redirect_uri: baseUrl(req) + '/api/auth/google/callback', grant_type: 'authorization_code' })
+    });
+    const t = await tr.json();
+    if (!tr.ok || !t.id_token) { console.error('Google token error', t.error_description || t.error); return fail('Google sign-in failed. Try again.'); }
+    const p = JSON.parse(Buffer.from(t.id_token.split('.')[1], 'base64url').toString());
+    if (p.aud !== id || !/^(https:\/\/)?accounts\.google\.com$/.test(p.iss) || p.exp * 1000 < Date.now() || !p.email || !p.email_verified) return fail('Google account could not be verified');
+    const email = p.email.toLowerCase();
+    let u = (await q('select * from users where google_sub=$1 or email=$2 order by (google_sub=$1) desc limit 1', [p.sub, email])).rows[0];
+    if (u) {
+      if (u.status !== 'active') return fail('Your account is suspended. Please contact support.');
+      await q("update users set google_sub=$2, avatar=coalesce($3,avatar), name=coalesce(nullif(name,''),$4), last_login_at=now(), role=case when $5 then 'admin' else role end where id=$1",
+        [u.id, p.sub, p.picture || null, p.name || null, email === ADMIN_EMAIL]);
+    } else {
+      if (!(await S.config()).features.signup_enabled) return fail('Sign-ups are closed right now.');
+      u = (await q("insert into users(email,password_hash,name,google_sub,avatar,role,last_login_at) values($1,$2,$3,$4,$5,$6,now()) returning *",
+        [email, await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 8), p.name || '', p.sub, p.picture || null, email === ADMIN_EMAIL ? 'admin' : 'user'])).rows[0];
+    }
+    invalidateUser(u.id);
+    req.logUserId = u.id; req.logMeta = { provider: 'google', email };
+    res.clearCookie('g_state');
+    res.redirect('/app#token=' + sign(u));
+  } catch (e) { console.error('google callback', e.message); fail('Google sign-in failed. Try again.'); }
+});
+
+app.get('/api/system-status', auth, h(async (req, res) => res.json(await int.status())));
 
 // ---------- businesses ----------
 app.get('/api/businesses', auth, h(async (req, res) => {
   const { rows } = await q('select * from businesses where user_id=$1 order by id', [req.user.id]);
   res.json(rows.map(pub));
 }));
-app.post('/api/businesses', auth, h(async (req, res) => {
+app.post('/api/businesses', auth, limit('newbiz', 20, 3600e3), h(async (req, res) => {
   const { type, name, website, city, phone, language, description } = req.body || {};
   if (!TYPES[type] || !(name || '').trim()) throw httpErr(400, 'Pick a business type and enter the business name');
+  const max = (await S.config()).limits.max_businesses_per_user;
+  if (max && req.user.role !== 'admin') {
+    const n = (await q('select count(*)::int n from businesses where user_id=$1', [req.user.id])).rows[0].n;
+    if (n >= max) throw httpErr(403, `You can add up to ${max} businesses.`);
+  }
   const { rows } = await q(`insert into businesses(user_id,type,name,slug,website,city,phone,language,description)
     values($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
-    [req.user.id, type, name.trim(), slugify(name), website || null, city || null, phone || null, language || 'Hinglish', description || null]);
-  res.json(pub(await S.analyzeBusiness(rows[0])));
+    [req.user.id, type, name.trim().slice(0, 120), slugify(name), website || null, city || null, phone || null, language || 'Hinglish', description || null]);
+  res.json(pub(await SV.analyzeBusiness(rows[0])));
 }));
 app.get('/api/b/:bid', auth, biz, (req, res) => res.json(pub(req.biz)));
 app.put('/api/b/:bid', auth, biz, h(async (req, res) => {
   const b = req.biz, d = req.body || {};
-  const integ = { ...(b.integrations || {}) };
-  for (const [k, v] of Object.entries(d.integrations || {})) {
-    if (!['razorpay_key_id', 'elevenlabs_voice', ...SECRET_KEYS].includes(k) || typeof v !== 'string') continue;
-    if (SECRET_KEYS.includes(k)) { if (v.trim()) integ[k] = enc(v.trim()); }
-    else integ[k] = v.trim();
-  }
   const ap = d.autopilot ? { enabled: !!d.autopilot.enabled, hour: Math.min(23, Math.max(0, parseInt(d.autopilot.hour) || 9)) } : b.autopilot;
-  const { rows } = await q(`update businesses set name=$2,website=$3,city=$4,phone=$5,language=$6,description=$7,autopilot=$8,integrations=$9 where id=$1 returning *`,
-    [b.id, (d.name ?? b.name) || b.name, d.website ?? b.website, d.city ?? b.city, d.phone ?? b.phone, d.language ?? b.language, d.description ?? b.description, JSON.stringify(ap), JSON.stringify(integ)]);
+  const { rows } = await q('update businesses set name=$2,website=$3,city=$4,phone=$5,language=$6,description=$7,autopilot=$8 where id=$1 returning *',
+    [b.id, (d.name ?? b.name) || b.name, d.website ?? b.website, d.city ?? b.city, d.phone ?? b.phone, d.language ?? b.language, d.description ?? b.description, JSON.stringify(ap)]);
   res.json(pub(rows[0]));
 }));
-app.post('/api/b/:bid/reanalyze', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) => res.json(pub(await S.analyzeBusiness(req.biz)))));
+app.post('/api/b/:bid/reanalyze', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) => res.json(pub(await SV.analyzeBusiness(req.biz)))));
 app.delete('/api/b/:bid', auth, biz, h(async (req, res) => { await q('delete from businesses where id=$1', [req.biz.id]); res.json({ ok: true }); }));
 
 app.get('/api/b/:bid/overview', auth, biz, h(async (req, res) => {
@@ -136,20 +202,20 @@ app.patch('/api/b/:bid/leads/:id', auth, biz, h(async (req, res) => {
 app.delete('/api/b/:bid/leads/:id', auth, biz, h(async (req, res) => { await q('delete from leads where id=$1 and business_id=$2', [req.params.id, req.biz.id]); res.json({ ok: true }); }));
 app.post('/api/b/:bid/leads/:id/ai', auth, biz, limit('ai', 60, 3600e3), h(async (req, res) => {
   const l = (await q('select * from leads where id=$1 and business_id=$2', [req.params.id, req.biz.id])).rows[0];
-  if (!l) throw httpErr(404, 'Lead not found'); res.json(await S.scoreLead(req.biz, l));
+  if (!l) throw httpErr(404, 'Lead not found'); res.json(await SV.scoreLead(req.biz, l));
 }));
 
 // ---------- research ----------
 app.get('/api/b/:bid/research', auth, biz, h(async (req, res) =>
   res.json((await q('select * from research where business_id=$1 order by id desc limit 40', [req.biz.id])).rows)));
-app.post('/api/b/:bid/research', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) => res.json(await S.generateResearch(req.biz, (req.body?.topic || '').slice(0, 200)))));
+app.post('/api/b/:bid/research', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) => res.json(await SV.generateResearch(req.biz, (req.body?.topic || '').slice(0, 200)))));
 app.delete('/api/b/:bid/research/:id', auth, biz, h(async (req, res) => { await q('delete from research where id=$1 and business_id=$2', [req.params.id, req.biz.id]); res.json({ ok: true }); }));
 
-// ---------- marketing / content ----------
+// ---------- marketing / content / media ----------
 app.get('/api/b/:bid/content', auth, biz, h(async (req, res) =>
   res.json((await q('select * from content where business_id=$1 order by id desc limit 100', [req.biz.id])).rows)));
 app.post('/api/b/:bid/content/generate', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) =>
-  res.json(await S.generateContent(req.biz, (req.body?.idea || '').slice(0, 300), parseInt(req.body?.count) || 3))));
+  res.json(await SV.generateContent(req.biz, (req.body?.idea || '').slice(0, 300), parseInt(req.body?.count) || 3))));
 app.patch('/api/b/:bid/content/:id', auth, biz, h(async (req, res) => {
   const d = req.body || {};
   if (d.status && !['draft', 'ready', 'scheduled', 'posted'].includes(d.status)) throw httpErr(400, 'Bad status');
@@ -158,12 +224,36 @@ app.patch('/api/b/:bid/content/:id', auth, biz, h(async (req, res) => {
   if (!rows[0]) throw httpErr(404, 'Not found'); res.json(rows[0]);
 }));
 app.delete('/api/b/:bid/content/:id', auth, biz, h(async (req, res) => { await q('delete from content where id=$1 and business_id=$2', [req.params.id, req.biz.id]); res.json({ ok: true }); }));
-app.get('/api/b/:bid/content/:id/voice', auth, biz, limit('voice', 30, 3600e3), h(async (req, res) => {
+const getContent = async (req) => {
   const c = (await q('select * from content where id=$1 and business_id=$2', [req.params.id, req.biz.id])).rows[0];
-  if (!c) throw httpErr(404, 'Not found');
-  const s = c.script || {};
+  if (!c) throw httpErr(404, 'Not found'); return c;
+};
+app.get('/api/b/:bid/content/:id/voice', auth, biz, limit('voice', 30, 3600e3), h(async (req, res) => {
+  const s = (await getContent(req)).script || {};
   const text = [s.hook, ...(s.scenes || []).map(x => x.voiceover), s.cta].filter(Boolean).join('. ');
-  res.set('Content-Type', 'audio/mpeg').send(await int.voice(req.biz, text));
+  res.set('Content-Type', 'audio/mpeg').send(await int.voice(text));
+}));
+app.post('/api/b/:bid/content/:id/image', auth, biz, limit('img', 40, 3600e3), h(async (req, res) => {
+  const c = await getContent(req), s = c.script || {}, sc = Number.isInteger(+req.body?.scene) ? (s.scenes || [])[+req.body.scene] : null;
+  const prompt = `Vertical social media photo for ${req.biz.name} (${TYPES[req.biz.type]?.label || req.biz.type}${req.biz.city ? ', ' + req.biz.city : ''}). ${sc ? sc.visual : (s.hook || c.title)}. Bright, natural, professional, realistic, no text or logos.`;
+  const url = await int.image(prompt);
+  const media = c.media || {}; media.images = [...(media.images || []), { url, scene: sc ? +req.body.scene : null }].slice(-8);
+  res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
+}));
+app.post('/api/b/:bid/content/:id/video', auth, biz, limit('vid', 10, 3600e3), h(async (req, res) => {
+  const c = await getContent(req), s = c.script || {};
+  const prompt = `${c.title}. ${(s.scenes || []).map(x => x.visual).join('. ')}. Vertical short video for ${req.biz.name}, cinematic, smooth camera, no text.`;
+  const job = await int.videoSubmit(prompt);
+  const media = c.media || {}; media.video = { state: 'processing', ...job, at: Date.now() };
+  res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
+}));
+app.get('/api/b/:bid/content/:id/video/status', auth, biz, h(async (req, res) => {
+  const c = await getContent(req), v = c.media?.video;
+  if (!v || v.state !== 'processing') return res.json(c);
+  const r = await int.videoPoll(v);
+  if (r.state === 'processing') return res.json(c);
+  const media = { ...c.media, video: r.state === 'ready' ? { state: 'ready', url: r.url } : { state: 'failed', error: r.error } };
+  res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
 }));
 
 // ---------- orders & payments ----------
@@ -189,7 +279,7 @@ app.post('/api/b/:bid/orders/:id/paylink', auth, biz, h(async (req, res) => {
   const o = (await q('select * from orders where id=$1 and business_id=$2', [req.params.id, req.biz.id])).rows[0];
   if (!o) throw httpErr(404, 'Order not found');
   if (!(Number(o.amount) > 0)) throw httpErr(400, 'Set an amount first');
-  res.json(await S.ensurePayLink(req.biz, o));
+  res.json(await SV.ensurePayLink(req.biz, o));
 }));
 
 // ---------- audience ----------
@@ -203,13 +293,12 @@ app.post('/api/b/:bid/audience', auth, biz, h(async (req, res) => {
   if (!d.platform || !(n >= 0)) throw httpErr(400, 'Platform and follower count required');
   res.json((await q('insert into audience(business_id,platform,followers) values($1,$2,$3) returning *', [req.biz.id, d.platform.slice(0, 40), n])).rows[0]);
 }));
-app.post('/api/b/:bid/audience/plan', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) => res.json(await S.growthPlan(req.biz))));
+app.post('/api/b/:bid/audience/plan', auth, biz, limit('ai', 30, 3600e3), h(async (req, res) => res.json(await SV.growthPlan(req.biz))));
 
 // ---------- autopilot ----------
 app.get('/api/b/:bid/autopilot', auth, biz, h(async (req, res) =>
   res.json({ settings: req.biz.autopilot, runs: (await q('select * from autopilot_runs where business_id=$1 order by id desc limit 15', [req.biz.id])).rows })));
 app.post('/api/b/:bid/autopilot/run', auth, biz, limit('ap', 10, 3600e3), h(async (req, res) => res.json(await runAutopilot(req.biz))));
-// external scheduler hook (use on free Render plan, ping hourly): /api/cron/tick?key=CRON_SECRET
 app.get('/api/cron/tick', h(async (req, res) => {
   if (!process.env.CRON_SECRET || req.query.key !== process.env.CRON_SECRET) throw httpErr(403, 'Forbidden');
   res.json({ ran: await tick() });
@@ -225,22 +314,47 @@ app.post('/api/public/lead/:slug', cors(), limit('pl', 20, 3600e3), h(async (req
     [b.id, String(d.name || '').slice(0, 100), String(d.phone || '').slice(0, 30), String(d.email || '').slice(0, 120), 'lead form', String(d.notes || '').slice(0, 500)]);
   res.json({ ok: true });
 }));
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 app.get('/capture/:slug', h(async (req, res) => {
   const b = (await q('select name,slug from businesses where slug=$1', [req.params.slug])).rows[0];
   if (!b) return res.status(404).send('Not found');
-  res.send(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${esc(b.name)}</title>
+  const e = landing.esc;
+  res.send(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${e(b.name)}</title>
 <style>body{font:16px system-ui;background:#f3f5f7;margin:0;display:grid;place-items:center;min-height:100vh}form{background:#fff;padding:24px;border-radius:14px;width:min(92vw,380px);display:grid;gap:10px;box-shadow:0 1px 3px #0002}input,textarea,button{font:inherit;padding:11px;border:1px solid #cdd3da;border-radius:8px}button{background:#2f5bff;color:#fff;border:0;font-weight:600}h2{margin:0 0 4px}</style>
-<form id=f><h2>${esc(b.name)}</h2><input name=name placeholder="Your name" required><input name=phone placeholder="Phone / WhatsApp" required><textarea name=notes placeholder="What do you need?" rows=3></textarea><button>Send</button><small id=m></small></form>
-<script>f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/public/lead/${esc(b.slug)}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});m.textContent=r.ok?'Thanks! We will contact you soon.':'Something went wrong, try again.';if(r.ok)f.reset()}</script>`);
+<form id=f><h2>${e(b.name)}</h2><input name=name placeholder="Your name" required><input name=phone placeholder="Phone / WhatsApp" required><textarea name=notes placeholder="What do you need?" rows=3></textarea><button>Send</button><small id=m></small></form>
+<script>f.onsubmit=async e=>{e.preventDefault();const r=await fetch('/api/public/lead/${e(b.slug)}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))});m.textContent=r.ok?'Thanks! We will contact you soon.':'Something went wrong, try again.';if(r.ok)f.reset()}</script>`);
 }));
 
-// ---------- static ----------
-app.use(express.static(path.join(__dirname, 'public')));
-app.get('*', (req, res) => req.path.startsWith('/api') ? res.status(404).json({ error: 'Not found' }) : res.sendFile(path.join(__dirname, 'public/index.html')));
+// ---------- admin ----------
+app.use('/api/admin', auth, requireAdmin, require('./routes/admin'));
+
+// ---------- pages ----------
+const pubDir = path.join(__dirname, 'public');
+app.get('/', h(async (req, res) => {
+  const [home, cfg] = await Promise.all([S.home(), S.config()]);
+  res.set('Cache-Control', 'no-cache').send(landing.render(home, { announcement: cfg.features.announcement }));
+}));
+app.get('/app', (req, res) => res.sendFile(path.join(pubDir, 'index.html')));
+app.get('/admin', (req, res) => res.sendFile(path.join(pubDir, 'admin.html')));
+app.use(express.static(pubDir, { index: false }));
+app.use((req, res) => req.path.startsWith('/api') ? res.status(404).json({ error: 'Not found' }) : res.redirect('/'));
+
+// Admin account from env (ADMIN_EMAIL + ADMIN_PASSWORD). Existing account is only promoted, password is not overwritten
+// unless ADMIN_PASSWORD_RESET=1.
+async function bootstrapAdmin() {
+  if (!ADMIN_EMAIL) return;
+  const ex = (await q('select id from users where email=$1', [ADMIN_EMAIL])).rows[0];
+  if (ex) {
+    await q("update users set role='admin', status='active' where id=$1", [ex.id]);
+    if (process.env.ADMIN_PASSWORD && process.env.ADMIN_PASSWORD_RESET === '1')
+      await q('update users set password_hash=$2 where id=$1', [ex.id, await bcrypt.hash(process.env.ADMIN_PASSWORD, 10)]);
+  } else if (process.env.ADMIN_PASSWORD) {
+    await q("insert into users(email,password_hash,name,role) values($1,$2,'Admin','admin')", [ADMIN_EMAIL, await bcrypt.hash(process.env.ADMIN_PASSWORD, 10)]);
+    console.log('Admin account created for', ADMIN_EMAIL);
+  }
+}
 
 const port = process.env.PORT || 3000;
-migrate().then(() => {
+migrate().then(bootstrapAdmin).then(() => {
   startScheduler();
   app.listen(port, () => console.log('Upness.ai running on :' + port));
-}).catch(e => { console.error('DB migration failed:', e.message); process.exit(1); });
+}).catch(e => { console.error('Startup failed:', e.message); process.exit(1); });

@@ -9,7 +9,7 @@ Stack: Node 20, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-cr
 ## Deploy on Render
 1. Push this folder to GitHub.
 2. Render -> New -> Blueprint -> select repo (uses render.yaml).
-3. Set env vars: DATABASE_URL (Neon or Render Postgres), ANTHROPIC_API_KEY. Optional: SERPER_API_KEY, ELEVENLABS_API_KEY, RAZORPAY_KEY_ID/SECRET
+3. (Old note) Set env vars: DATABASE_URL (Neon or Render Postgres), ANTHROPIC_API_KEY. Optional: SERPER_API_KEY, ELEVENLABS_API_KEY, RAZORPAY_KEY_ID/SECRET
    (owners can also add their own keys per business in Settings).
 4. Free plan sleeps when idle: ping `https://YOUR-APP.onrender.com/api/cron/tick?key=CRON_SECRET` every hour
    (cron-job.org) so daily autopilot runs. Paid plan runs the built-in scheduler on its own.
@@ -17,3 +17,12 @@ Stack: Node 20, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-cr
 ## Local
 cp .env.example .env  # fill DATABASE_URL, then:
 npm install && npm run dev
+
+## Admin panel (/admin)
+Set ADMIN_EMAIL + ADMIN_PASSWORD env vars; log in at /admin. From there: dashboard and monitoring, users and
+activity logs, businesses, per-section AI model routing (OpenRouter / Gemini / Anthropic), all API credentials
+(encrypted), homepage editor, platform switches (sign-ups, maintenance, announcement, limits).
+
+## Google sign-in
+Google Cloud Console -> Credentials -> OAuth client (Web). Add the redirect URI shown in Admin -> Credentials,
+then paste Client ID and Secret there.

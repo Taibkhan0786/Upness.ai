@@ -1,6 +1,6 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { token: localStorage.getItem('upness_t'), user: null, list: [], types: {}, bid: +localStorage.getItem('upness_b') || null, tab: 'overview', mode: 'login', ob: { type: null } };
+const S = { cfg: {}, sys: {}, token: localStorage.getItem('upness_t'), user: null, list: [], types: {}, bid: +localStorage.getItem('upness_b') || null, tab: 'overview', mode: 'login', ob: { type: null } };
 const b = () => S.list.find(x => x.id === S.bid);
 const TABS = [['overview', '🏠', 'Overview'], ['leads', '🎯', 'Leads'], ['research', '🔎', 'Research'], ['marketing', '🎬', 'Marketing'], ['orders', '🧾', 'Orders'], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']];
 
@@ -25,23 +25,29 @@ const list = a => (a && a.length) ? `<ul class="clean">${a.map(x => `<li>${esc(t
 function logout() { localStorage.removeItem('upness_t'); S.token = null; S.user = null; render(); }
 
 async function boot() {
+  const qs = new URLSearchParams(location.search);
+  if (location.hash.startsWith('#token=')) { S.token = location.hash.slice(7); localStorage.setItem('upness_t', S.token); }
+  const err = qs.get('error'); if (qs.get('signup')) S.mode = 'register';
+  if (location.hash || location.search) history.replaceState(null, '', '/app');
+  S.cfg = await api('/public/config').catch(() => ({}));
   S.types = await api('/types').catch(() => ({}));
   if (S.token) {
-    try { S.user = await api('/me'); S.list = await api('/businesses'); if (!S.list.find(x => x.id === S.bid)) S.bid = S.list[0]?.id || null; } catch { }
+    try { S.user = await api('/me'); S.list = await api('/businesses'); S.sys = await api('/system-status').catch(() => ({})); if (!S.list.find(x => x.id === S.bid)) S.bid = S.list[0]?.id || null; } catch { }
   }
-  render();
+  render(); if (err) toast(err, true);
 }
 
 function render() {
   const root = $('#root');
-  if (!S.user) return root.innerHTML = authView();
-  if (!S.list.length || S.mode === 'new') return root.innerHTML = onboardView();
+  const bn = S.cfg.announcement ? `<div class="banner">${esc(S.cfg.announcement)}</div>` : '';
+  if (!S.user) return root.innerHTML = bn + authView();
+  if (!S.list.length || S.mode === 'new') return root.innerHTML = bn + onboardView();
   localStorage.setItem('upness_b', S.bid);
-  root.innerHTML = `<div class="app"><aside class="rail"><div class="logo">upness<b>.ai</b></div>
+  root.innerHTML = bn + `<div class="app"><aside class="rail"><div class="logo">upness<b>.ai</b></div>
     <select id="bsel">${S.list.map(x => `<option value="${x.id}" ${x.id === S.bid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
     <nav class="nav">${TABS.map(([k, i, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>
-    <div class="foot"><button data-act="newbiz">+ Add another business</button><button data-act="logout">Log out (${esc(S.user.email)})</button></div></aside>
-    <main><div class="mobtop"><select id="bsel2" style="flex:1">${S.list.map(x => `<option value="${x.id}" ${x.id === S.bid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><button class="btn ghost sm" data-act="newbiz">+ New</button><button class="btn ghost sm" data-act="logout">Log out</button></div><div id="view"><p class="empty">Loading...</p></div></main></div>`;
+    <div class="foot">${S.user.role === 'admin' ? '<a href="/admin" style="color:#9fb0c8;padding:6px 12px;text-decoration:none">Admin panel</a>' : ''}<button data-act="newbiz">+ Add another business</button><button data-act="logout">Log out (${esc(S.user.email)})</button></div></aside>
+    <main><div class="mobtop"><select id="bsel2" style="flex:1">${S.list.map(x => `<option value="${x.id}" ${x.id === S.bid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><button class="btn ghost sm" data-act="newbiz">+ New</button>${S.user.role === 'admin' ? '<a class="btn ghost sm" href="/admin" style="text-decoration:none">Admin</a>' : ''}<button class="btn ghost sm" data-act="logout">Log out</button></div><div id="view"><p class="empty">Loading...</p></div></main></div>`;
   views[S.tab]();
 }
 
@@ -50,11 +56,12 @@ function authView() {
   const reg = S.mode === 'register';
   return `<div class="center"><form class="auth" id="authf"><div class="logo" style="margin-bottom:6px">upness<b>.ai</b></div>
   <p class="mute" style="margin:0 0 12px">Leads, content, orders and follow-ups for your business, on autopilot.</p>
+  ${S.cfg.google ? '<a class="gbtn" href="/api/auth/google"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.4 0 20.1 0 24s.9 7.6 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.8 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>Continue with Google</a><div class="or">or use email</div>' : ''}
   ${reg ? '<label>Your name</label><input name="name" autocomplete="name">' : ''}
   <label>Email</label><input name="email" type="email" required autocomplete="email">
   <label>Password</label><input name="password" type="password" required minlength="6" autocomplete="${reg ? 'new-password' : 'current-password'}">
   <button class="btn" style="width:100%;margin-top:16px">${reg ? 'Create account' : 'Log in'}</button>
-  <p class="small mute" style="text-align:center">${reg ? 'Already have an account?' : 'New here?'} <a href="#" data-act="toggleauth">${reg ? 'Log in' : 'Create account'}</a></p></form></div>`;
+  ${(reg || S.cfg.signup_enabled !== false) ? `<p class="small mute" style="text-align:center">${reg ? 'Already have an account?' : 'New here?'} <a href="#" data-act="toggleauth">${reg ? 'Log in' : 'Create account'}</a></p>` : ''}<p class="small" style="text-align:center"><a href="/">Back to homepage</a></p></form></div>`;
 }
 
 // ---------- onboarding ----------
@@ -99,7 +106,7 @@ const views = {
 
   async research() {
     const rows = await bapi('/research');
-    $('#view').innerHTML = `<div class="head"><div><h1>Research</h1><p>Trends, content ideas, keywords and competitor gaps for your business${b().integrations?.serper ? ' (with live Google results)' : ''}.</p></div></div>
+    $('#view').innerHTML = `<div class="head"><div><h1>Research</h1><p>Trends, content ideas, keywords and competitor gaps for your business${S.sys.research ? ' (live Google-grounded)' : ''}.</p></div></div>
     <form class="panel row" id="resf"><input class="grow" name="topic" placeholder="Topic (optional) e.g. winter offers, bridal season"><button class="btn">Run research</button></form>
     ${rows.length ? rows.map(r => { const d = r.body || {}; return `<div class="panel"><div class="row"><h3 class="grow">${esc(r.title)} <span class="pill">${r.kind === 'growth_plan' ? 'growth plan' : 'research'}</span></h3><span class="mute small">${ago(r.created_at)}</span><button class="btn sm danger" data-act="del" data-path="/research/${r.id}">Delete</button></div>
     ${r.kind === 'growth_plan' ? planHtml(d) : `<div class="grid g2"><div><h3>Trends</h3>${list((d.trends || []).map(t => t.title + (t.why ? ': ' + t.why : '')))}</div>
@@ -110,12 +117,13 @@ const views = {
 
   async marketing() {
     const rows = await bapi('/content'), B = b();
+    if (rows.some(c => c.media?.video?.state === 'processing')) pollVideos(rows);
     $('#view').innerHTML = `<div class="head"><div><h1>Marketing</h1><p>Short-video scripts (Reels / Shorts) written for your business. Film on your phone, add the voiceover, post.</p></div></div>
     <form class="panel row" id="genf"><input class="grow" name="idea" placeholder="Idea (optional) - leave empty and AI picks from research"><select name="count" style="width:auto"><option>1</option><option selected>3</option><option>5</option></select><button class="btn">Generate videos</button></form>
     ${rows.length ? rows.map(c => { const s = c.script || {}; return `<div class="panel"><div class="row"><h3 class="grow">${esc(c.title)}</h3><span class="pill">${esc(c.platform || '')}</span><select data-content="${c.id}" style="width:auto">${['draft', 'ready', 'scheduled', 'posted'].map(x => `<option ${c.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
     <p><b>Hook:</b> ${esc(s.hook)}</p>${(s.scenes || []).map((x, i) => `<div class="scene"><div><b>Scene ${i + 1} - film</b>${esc(x.visual)}</div><div><b>Voiceover</b>${esc(x.voiceover)}<br><span class="mute small">On screen: ${esc(x.caption)}</span></div></div>`).join('')}
     <p><b>CTA:</b> ${esc(s.cta)}</p><p class="small mute">${esc((s.hashtags || []).join(' '))}</p><p class="small">${esc(s.post_caption)}</p>
-    <div class="row"><button class="btn sm ghost" data-act="copy" data-text="${esc([s.post_caption, (s.hashtags || []).join(' ')].filter(Boolean).join('\n\n'))}">Copy caption</button><button class="btn sm ghost" data-act="voice" data-id="${c.id}">${B.integrations?.elevenlabs ? 'Make voiceover' : 'Voiceover (needs ElevenLabs key)'}</button><button class="btn sm danger" data-act="del" data-path="/content/${c.id}">Delete</button></div><div class="aud" id="aud${c.id}"></div></div>`; }).join('') : '<div class="panel empty">No videos yet. Generate your first three.</div>'}`;
+    <div class="row"><button class="btn sm ghost" data-act="copy" data-text="${esc([s.post_caption, (s.hashtags || []).join(' ')].filter(Boolean).join('\n\n'))}">Copy caption</button>${S.sys.voice ? `<button class="btn sm ghost" data-act="voice" data-id="${c.id}">Make voiceover</button>` : ''}${S.sys.media ? `<button class="btn sm ghost" data-act="image" data-id="${c.id}">AI cover image</button><button class="btn sm ghost" data-act="video" data-id="${c.id}" ${c.media?.video?.state === 'processing' ? 'disabled' : ''}>${c.media?.video?.state === 'processing' ? 'Video rendering...' : 'AI video clip'}</button>` : ''}<button class="btn sm danger" data-act="del" data-path="/content/${c.id}">Delete</button></div><div class="aud" id="aud${c.id}"></div>${mediaHtml(c)}</div>`; }).join('') : '<div class="panel empty">No videos yet. Generate your first three.</div>'}`;
   },
 
   async orders() {
@@ -139,25 +147,22 @@ const views = {
   },
 
   async autopilot() {
-    const { settings, runs } = await bapi('/autopilot'), B = b(), i = B.integrations || {};
+    const { settings, runs } = await bapi('/autopilot'), B = b();
     $('#view').innerHTML = `<div class="head"><div><h1>Autopilot</h1><p>One switch. Every connected tool works together for this business.</p></div></div>
     <div class="pulse"><h2>${settings.enabled ? 'Running daily' : 'Paused'}</h2><p>Each run: research the market → write 3 short-video scripts → score new leads and draft replies → create payment links for unpaid orders → (Mondays) plan follower growth.</p>
     <div class="row"><label class="toggle" style="color:#fff;margin:0"><input type="checkbox" id="apon" ${settings.enabled ? 'checked' : ''}> Enabled</label><span>at</span><select id="aphr" style="width:auto;color:#000">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === settings.hour ? 'selected' : ''}>${h}:00</option>`).join('')}</select><span>IST</span><button class="btn" data-act="apsave">Save</button><button class="btn" data-act="aprun">Run now</button></div></div>
-    <div class="panel"><h3>Connected tools</h3><div class="row" style="margin-top:8px"><span class="pill ${i.ai ? 'ok' : 'warn'}">AI (Claude) ${i.ai ? 'on' : 'key missing'}</span><span class="pill ${i.serper ? 'ok' : ''}">Google search ${i.serper ? 'on' : 'off'}</span><span class="pill ${i.elevenlabs ? 'ok' : ''}">ElevenLabs voice ${i.elevenlabs ? 'on' : 'off'}</span><span class="pill ${i.razorpay ? 'ok' : ''}">Razorpay ${i.razorpay ? 'on' : 'off'}</span></div><p class="small mute">Add keys in Settings. Missing tools are skipped, the rest still run.</p></div>
+    <div class="panel"><h3>Your AI team</h3><div class="row" style="margin-top:8px"><span class="pill ${S.sys.ai ? 'ok' : 'warn'}">Writing and analysis ${S.sys.ai ? 'on' : 'offline'}</span><span class="pill ${S.sys.research ? 'ok' : ''}">Research ${S.sys.research ? 'on' : 'off'}</span><span class="pill ${S.sys.voice ? 'ok' : ''}">Voiceover ${S.sys.voice ? 'on' : 'off'}</span><span class="pill ${S.sys.media ? 'ok' : ''}">Images and video ${S.sys.media ? 'on' : 'off'}</span><span class="pill ${S.sys.payments ? 'ok' : ''}">Payment links ${S.sys.payments ? 'on' : 'off'}</span></div><p class="small mute">Tools are managed by the Upness team. Anything switched off is skipped and the rest still runs.</p></div>
     <div class="panel"><h2>Run history</h2>${runs.length ? runs.map(r => `<div class="item"><div class="row"><b>${ago(r.started_at)}</b><span class="pill ${r.status === 'done' ? 'ok' : r.status === 'running' ? '' : 'warn'}">${r.status}</span></div><div class="steps">${(r.steps || []).map(s => `<div class="step"><span class="dot ${s.ok ? '' : 'bad'}"></span><div><b>${esc(s.name)}</b><br><span class="mute">${esc(s.note)}</span></div></div>`).join('')}</div></div>`).join('') : '<p class="empty">No runs yet. Press "Run now" to see it work.</p>'}</div>`;
   },
 
   async settings() {
-    const B = b(), i = B.integrations || {}, link = `${location.origin}/capture/${B.slug}`;
+    const B = b(), link = `${location.origin}/capture/${B.slug}`;
     $('#view').innerHTML = `<div class="head"><div><h1>Settings</h1></div></div>
     <form class="panel" id="setf"><h2>Business</h2><div class="grid g2"><div><label>Name</label><input name="name" value="${esc(B.name)}"></div><div><label>City</label><input name="city" value="${esc(B.city)}"></div><div><label>Website</label><input name="website" value="${esc(B.website)}"></div><div><label>Phone</label><input name="phone" value="${esc(B.phone)}"></div></div>
     <label>Content language</label><select name="language">${['Hinglish', 'Hindi', 'English'].map(x => `<option ${B.language === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
     <label>Description</label><textarea name="description" rows="3">${esc(B.description)}</textarea>
     <div class="row" style="margin-top:12px"><button class="btn">Save</button><button type="button" class="btn ghost" data-act="reanalyze">Re-analyze with AI</button></div></form>
-    <form class="panel" id="intf"><h2>Tool connections</h2><p class="small mute">Keys are encrypted before saving. Leave a field empty to keep the current value.</p>
-    <div class="grid g2"><div><label>Razorpay key id ${i.razorpay ? '(connected)' : ''}</label><input name="razorpay_key_id" value="${esc(i.razorpay_key_id)}" autocomplete="off"></div><div><label>Razorpay key secret</label><input name="razorpay_key_secret" type="password" placeholder="${i.razorpay ? '••••••••' : ''}" autocomplete="off"></div>
-    <div><label>ElevenLabs API key ${i.elevenlabs ? '(connected)' : ''}</label><input name="elevenlabs_key" type="password" autocomplete="off"></div><div><label>ElevenLabs voice id (optional)</label><input name="elevenlabs_voice" value="${esc(i.elevenlabs_voice)}"></div>
-    <div><label>Serper (Google search) key ${i.serper ? '(connected)' : ''}</label><input name="serper_key" type="password" autocomplete="off"></div></div><button class="btn" style="margin-top:12px">Save connections</button></form>
+    <form class="panel" id="pwf"><h2>Account</h2><p class="small mute">${esc(S.user.email)}</p><div class="grid g2">${S.user.google ? '' : '<div><label>Current password</label><input name="current" type="password" autocomplete="current-password"></div>'}<div><label>New password (8+ characters)</label><input name="password" type="password" minlength="8" autocomplete="new-password" required></div></div><button class="btn" style="margin-top:12px">Change password</button></form>
     <div class="panel"><h2>Lead capture form</h2><p class="small mute">Put this link in your Instagram bio, WhatsApp status or website. Every submission lands in Leads.</p><div class="row"><input class="grow" readonly value="${esc(link)}"><button class="btn ghost" data-act="copy" data-text="${esc(link)}">Copy</button></div></div>
     <div class="panel"><h2>Danger zone</h2><button class="btn danger" data-act="delbiz">Delete this business and all its data</button></div>`;
   }
@@ -168,6 +173,20 @@ function planHtml(d) {
 }
 
 // ---------- events ----------
+function mediaHtml(c) {
+  const m = c.media || {}, v = m.video;
+  return `<div class="media">${(m.images || []).map(i => `<a href="${esc(i.url)}" target="_blank" rel="noopener"><img src="${esc(i.url)}" alt="AI image" loading="lazy"></a>`).join('')}${v?.state === 'ready' ? `<video controls playsinline src="${esc(v.url)}"></video>` : ''}</div>${v?.state === 'failed' ? `<p class="small" style="color:var(--rose)">Video failed: ${esc(v.error)}</p>` : ''}`;
+}
+let pollT = null;
+function pollVideos(rows) {
+  clearTimeout(pollT);
+  pollT = setTimeout(async () => {
+    if (S.tab !== 'marketing') return;
+    let again = false;
+    for (const c of rows.filter(x => x.media?.video?.state === 'processing')) { try { const n = await bapi(`/content/${c.id}/video/status`); if (n.media?.video?.state !== 'processing') again = true; } catch { } }
+    if (again) views.marketing(); else pollVideos(rows);
+  }, 7000);
+}
 const acts = {
   logout, toggleauth() { S.mode = S.mode === 'login' ? 'register' : 'login'; render(); },
   newbiz() { S.mode = 'new'; S.ob = { type: null }; render(); }, cancelnew() { S.mode = 'login'; render(); },
@@ -176,6 +195,8 @@ const acts = {
   async leadai(el) { await busy(el, async () => { await bapi(`/leads/${el.dataset.id}/ai`, { method: 'POST' }); views.leads(); }); },
   idea(el, e) { e.preventDefault(); S.tab = 'marketing'; render(); setTimeout(() => { const f = $('#genf'); if (f) { f.idea.value = el.dataset.idea; toast('Idea added. Press Generate videos.'); } }, 400); },
   async voice(el) { await busy(el, async () => { const r = await fetch(`/api/b/${S.bid}/content/${el.dataset.id}/voice`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error((await r.json()).error); const u = URL.createObjectURL(await r.blob()); $('#aud' + el.dataset.id).innerHTML = `<audio controls autoplay src="${u}" style="width:100%;margin-top:8px"></audio><a class="small" download="voiceover.mp3" href="${u}">Download mp3</a>`; }); },
+  async image(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/image`, { method: 'POST', body: {} }); views.marketing(); }); },
+  async video(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/video`, { method: 'POST' }); toast('Video is rendering. It appears here in 1-3 minutes.'); views.marketing(); }); },
   async paylink(el) { await busy(el, async () => { await bapi(`/orders/${el.dataset.id}/paylink`, { method: 'POST' }); toast('Payment link ready'); views.orders(); }); },
   async paid(el) { await busy(el, async () => { await bapi(`/orders/${el.dataset.id}`, { method: 'PATCH', body: { payment_status: 'paid' } }); views.orders(); }); },
   async plan(el) { await busy(el, async () => { await bapi('/audience/plan', { method: 'POST' }); views.audience(); }); },
@@ -210,7 +231,7 @@ document.addEventListener('submit', async e => {
     else if (id === 'ordf') { await bapi('/orders', { method: 'POST', body: fd(f) }); views.orders(); }
     else if (id === 'audf') { await bapi('/audience', { method: 'POST', body: fd(f) }); views.audience(); }
     else if (id === 'setf') { upd(await bapi('', { method: 'PUT', body: fd(f) })); toast('Saved'); render(); }
-    else if (id === 'intf') { upd(await bapi('', { method: 'PUT', body: { integrations: fd(f) } })); toast('Connections saved'); views.settings(); }
+    else if (id === 'pwf') { await api('/auth/password', { method: 'POST', body: fd(f) }); f.reset(); toast('Password changed'); }
   });
 });
 boot();
