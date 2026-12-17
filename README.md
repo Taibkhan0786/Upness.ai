@@ -1,19 +1,94 @@
-# Upness.ai
+# Upness.ai — Pro
 
-AI marketing + operations autopilot for ANY business (parlour, restaurant, clinic, gym, shop, real estate, coaching...).
-Owner picks business type, adds details + website -> AI analyzes and configures payments, orders, followers, leads, content.
+AI marketing + operations autopilot for ANY business (parlour, restaurant, clinic, gym, shop, real estate, coaching...), now with a **full admin panel**, **Google OAuth 2.0 signup**, **multi-provider AI engine** and an **SEO-friendly customizable homepage**.
 
-Sections: Overview, Leads, Research, Marketing (short videos), Orders & payments, Audience, Autopilot, Settings.
-Stack: Node 20, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create on first start.
+Owner picks business type, adds details + website → the AI agent analyzes and configures payments, orders, followers, leads, content. Admin monitors everything from one dashboard.
+
+## What's inside
+
+- **User dashboard**: Overview, Leads, Research, Marketing (short videos + AI voiceovers + AI cover images), Orders & payments, Audience, Autopilot, Settings
+- **Admin panel** (`/app` → Admin tab, admins only):
+  - **Dashboard** — site-wide monitoring: users, businesses, leads, revenue, AI calls, 14-day chart, provider status, system health
+  - **Users** — promote/demote admins, suspend/activate, delete
+  - **Clients** — every business with owner, counts, revenue; run the AI agent for any client, delete businesses
+  - **Logs** — full user + client + AI-agent activity log with filters (login, business, leads, orders, AI, admin actions)
+  - **Homepage** — customize the entire landing page (hero, features, pricing, testimonials, FAQ, footer + SEO meta/OG/canonical) without code
+  - **AI & APIs** — ALL API credentials live here (encrypted at rest), per-section AI model routing, one-click connection tests, AI usage stats
+- **Google OAuth 2.0** — one-click signup/login with Google (client id/secret configured in the admin panel)
+- **AI engine** — every section can use its own model:
+  - **Research** → Google Gemini (`gemini-2.5-flash` default)
+  - **Analysis / Scripts / Lead scoring / Growth** → OpenRouter (you choose the model per section)
+  - **Voiceovers** → ElevenLabs
+  - **Cover images** → fal.ai (flux models)
+  - Anthropic supported as an extra provider/fallback
+  - If the chosen provider has no key, the engine automatically falls back to another configured provider. With no keys at all, preset fallbacks keep the product working.
+- **SEO homepage** — server-rendered at `/` with meta/OG/Twitter tags, JSON-LD (Organization + SoftwareApplication + FAQPage), `robots.txt`, `sitemap.xml`, semantic HTML. Content managed from the admin panel.
+
+## Stack
+
+Node 20+, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create on first start; old installs are migrated automatically (role/google_id/activity_logs/site_settings/api_usage added).
 
 ## Deploy on Render
+
 1. Push this folder to GitHub.
-2. Render -> New -> Blueprint -> select repo (uses render.yaml).
-3. Set env vars: DATABASE_URL (Neon or Render Postgres), ANTHROPIC_API_KEY. Optional: SERPER_API_KEY, ELEVENLABS_API_KEY, RAZORPAY_KEY_ID/SECRET
-   (owners can also add their own keys per business in Settings).
-4. Free plan sleeps when idle: ping `https://YOUR-APP.onrender.com/api/cron/tick?key=CRON_SECRET` every hour
-   (cron-job.org) so daily autopilot runs. Paid plan runs the built-in scheduler on its own.
+2. Render → New → Blueprint → select repo (uses render.yaml).
+3. Set env vars: `DATABASE_URL` (Neon or Render Postgres), `JWT_SECRET`. All provider keys can be set in the **admin panel** after first login instead of env vars.
+4. **First registered user automatically becomes admin** (or set `ADMIN_EMAIL` to force the admin email). Then log in → Admin tab → configure everything.
+5. Free plan sleeps when idle: ping `https://YOUR-APP.onrender.com/api/cron/tick?key=CRON_SECRET` every hour (cron-job.org) so the daily AI-agent runs. Paid plans run the built-in scheduler on their own.
+
+## Admin bootstrap
+
+- If `ADMIN_EMAIL` is set, that email becomes admin on register/login.
+- Otherwise, the **first user to sign up on a fresh install becomes admin**.
+- Admins can promote other users from Admin → Users.
+
+## Google OAuth setup (admin panel)
+
+1. Google Cloud Console → create a project → **OAuth consent screen** (External).
+2. **Credentials → Create OAuth client ID → Web application**.
+3. Authorized redirect URI: `https://YOUR-DOMAIN/api/auth/google/callback` (and `http://localhost:3000/api/auth/google/callback` for local dev).
+4. Copy Client ID + Secret → paste in Admin → AI & APIs → Google OAuth fields → Save.
+5. The "Continue with Google" button appears automatically on the login page.
+
+## AI providers (Admin → AI & APIs)
+
+| Feature | Provider | Get key at |
+| --- | --- | --- |
+| Research + fallback chat | Google Gemini | aistudio.google.com (API key) |
+| Per-section chat models | OpenRouter | openrouter.ai/keys |
+| Voiceovers | ElevenLabs | elevenlabs.io |
+| Cover images | fal.ai | fal.ai/dashboard/keys |
+| Live Google search | Serper.dev | serper.dev |
+| Payment links | Razorpay | dashboard.razorpay.com |
+| Optional chat fallback | Anthropic | console.anthropic.com |
+
+**Model routing** — each section (analysis, research, scripts, leads, growth) gets its own provider + model. OpenRouter model IDs look like `anthropic/claude-sonnet-4.5`, `google/gemini-2.5-flash`, `openai/gpt-4o-mini`, `meta-llama/llama-3.3-70b-instruct`. Leave a model blank to use the default. "auto" picks the best configured provider for that section.
 
 ## Local
-cp .env.example .env  # fill DATABASE_URL, then:
-npm install && npm run dev
+
+```bash
+cp .env.example .env   # fill DATABASE_URL, JWT_SECRET
+npm install
+npm run dev            # http://localhost:3000
+```
+
+- `/` = SEO landing page (edit in Admin → Homepage)
+- `/app` = dashboard (users + admin panel)
+
+## Env vars
+
+| Var | Required | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | yes | Postgres connection string |
+| `JWT_SECRET` | yes (prod) | JWT + key-encryption base |
+| `ENCRYPTION_KEY` | recommended | separate key for encrypting stored API keys |
+| `ADMIN_EMAIL` | optional | force this email to be admin |
+| `CRON_SECRET` | optional | protects `/api/cron/tick` |
+| `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `FAL_KEY`, `SERPER_API_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional | fallbacks; the admin panel's stored keys take priority |
+
+## Security model
+
+- Users NEVER see or set API keys — everything is provisioned centrally by the admin.
+- Keys are encrypted with AES-256-GCM before hitting the database and are never returned to any client (the admin panel only shows masked previews like `sk-or…f4a2`).
+- JWT auth everywhere, per-IP rate limits, admin routes double-checked against the DB on every request (instant suspension/promotion enforcement).
+- All AI calls are logged to `api_usage` (section, provider, model, latency, errors) and shown in the admin panel.

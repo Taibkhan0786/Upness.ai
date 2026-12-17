@@ -13,17 +13,29 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
+      - key: ENCRYPTION_KEY      # encrypts API keys stored in the admin panel
+        generateValue: true
       - key: CRON_SECRET
         generateValue: true
-      - key: ANTHROPIC_API_KEY
+      - key: ADMIN_EMAIL         # optional - forces this email to be admin
         sync: false
-      - key: ANTHROPIC_MODEL
-        value: claude-sonnet-5-5
-      - key: SERPER_API_KEY      # optional - Google search research
+      # All provider keys below are optional env fallbacks - the recommended
+      # way is Admin panel -> AI & APIs (keys are stored encrypted in the DB).
+      - key: OPENROUTER_API_KEY
         sync: false
-      - key: ELEVENLABS_API_KEY  # optional - voiceovers
+      - key: GEMINI_API_KEY
         sync: false
-      - key: RAZORPAY_KEY_ID     # optional - payment links
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: FAL_KEY
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
         sync: false
