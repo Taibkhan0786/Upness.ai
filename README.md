@@ -37,6 +37,7 @@ Node 20+, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create o
 3. Set env vars: `DATABASE_URL` (Neon or Render Postgres), `JWT_SECRET`, `ENCRYPTION_KEY`. Provider API keys are **not** set in env — they are configured in the admin console after first login.
 4. **First registered user automatically becomes admin** (or set `ADMIN_EMAIL` to force the admin email). Then open `/admin/login` → log in with that account → configure everything.
 5. Free plan sleeps when idle: ping `https://YOUR-APP.onrender.com/api/cron/tick?key=CRON_SECRET` every hour (cron-job.org) so the daily AI-agent runs. Paid plans run the built-in scheduler on their own.
+6. **Upgrading over an old database?** `migrate()` self-heals legacy schemas: it adds every missing column (`role`, `provider`, `google_id`, …) via `ALTER TABLE … ADD COLUMN IF NOT EXISTS` **before** creating tables/indexes, so deploys that used to crash with `column "role" does not exist` recover automatically. Old rows keep working; existing data is untouched.
 
 ## Admin bootstrap
 
