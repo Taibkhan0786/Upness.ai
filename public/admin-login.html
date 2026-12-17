@@ -47,6 +47,7 @@ a{color:#8fb0ff}
 <button class="btn" style="width:100%;margin-top:18px">Log in to Admin Console</button>
 <div id="gwrap"></div>
 <p class="small mute" style="text-align:center;margin:16px 0 0">Normal user account hai? <a href="/app">Main app se login karein</a></p>
+<p class="small mute" style="text-align:center;margin:10px 0 0">Fresh install? <b>ADMIN_EMAIL</b> + <b>ADMIN_PASSWORD</b> env vars set karte hi admin account automatic ban jaata hai - ya main app me pehla signup admin banta hai.</p>
 </form>
 </div>
 <script>
@@ -61,11 +62,15 @@ const err = m => { const e = $('#err'); e.textContent = m; e.style.display = 'bl
       if (r.ok && (await r.json()).role === 'admin') return location.href = '/admin';
     }
   } catch {}
-  // show the Google option only when OAuth is configured by the admin
-  try {
-    const cfg = await (await fetch('/api/config')).json();
-    if (cfg?.google) $('#gwrap').innerHTML = '<div class="or"><span>or</span></div><a class="gbtn" href="/api/auth/google">Continue with Google ↗</a><p class="small mute" style="margin-top:10px">Google login main app me complete hota hai - admin account se login karne par wahan Admin tab mil jayega.</p>';
-  } catch {}
+  // Google button is always shown; until the admin saves Google OAuth
+  // credentials (AI & APIs), clicking it explains what is missing
+  let googleOn = false;
+  try { const cfg = await (await fetch('/api/config')).json(); googleOn = !!cfg?.google; } catch {}
+  $('#gwrap').innerHTML = '<div class="or"><span>or</span></div><button type="button" class="gbtn" id="gbtn">Continue with Google ↗</button><p class="small mute" style="margin-top:10px">Google login main app me complete hota hai - admin account se login karne par wahan Admin tab mil jayega.</p>';
+  $('#gbtn').addEventListener('click', () => {
+    if (!googleOn) return err('Google sign-in abhi OFF hai - pehle Admin Console -> AI & APIs me Google Client ID + Secret save karein.');
+    location.href = '/api/auth/google';
+  });
 })();
 $('#alf').addEventListener('submit', async e => {
   e.preventDefault();

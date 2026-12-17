@@ -19,6 +19,8 @@ services:
         generateValue: true
       - key: ADMIN_EMAIL         # optional - forces this email to be admin
         sync: false
+      - key: ADMIN_PASSWORD      # optional - with ADMIN_EMAIL, auto-creates the admin account (6+ chars)
+        sync: false
       # API keys are NOT configured here any more - they live encrypted in the
       # DB and are managed only from the Admin Console (/admin/login -> AI & APIs).
       # Legacy env keys are imported once on first boot, then env is ignored.

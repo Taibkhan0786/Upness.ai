@@ -40,8 +40,9 @@ Node 20+, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create o
 
 ## Admin bootstrap
 
-- If `ADMIN_EMAIL` is set, that email becomes admin on register/login.
-- Otherwise, the **first user to sign up on a fresh install becomes admin**.
+- **Easiest (2-minute admin):** set `ADMIN_EMAIL` + `ADMIN_PASSWORD` env vars → a ready admin account is auto-created on every boot (no signup needed). While `ADMIN_PASSWORD` stays set, that password is enforced — forgot it? change the env var and redeploy. Then open `/admin/login` and log in.
+- If only `ADMIN_EMAIL` is set, that email becomes admin on register/login.
+- If unset, the **first user to sign up on a fresh install becomes admin**.
 - Admins can promote other users from Admin → Users.
 - Dedicated admin login: `/admin/login` (accepts admin accounts only). Non-admins get the same generic error as a wrong password.
 
@@ -51,7 +52,7 @@ Node 20+, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create o
 2. **Credentials → Create OAuth client ID → Web application**.
 3. Authorized redirect URI: `https://YOUR-DOMAIN/api/auth/google/callback` (and `http://localhost:3000/api/auth/google/callback` for local dev).
 4. Copy Client ID + Secret → paste in Admin → AI & APIs → Google OAuth fields → Save.
-5. The "Continue with Google" button appears automatically on the login page.
+5. The "Continue with Google" / "Sign up with Google" button is always visible on the login pages. Until the admin saves credentials, clicking it shows a hint instead of the Google flow — so configure step 4 to activate it.
 
 ## AI providers (Admin → AI & APIs)
 
@@ -87,6 +88,7 @@ npm run dev            # http://localhost:3000
 | `JWT_SECRET` | yes (prod) | JWT + key-encryption base |
 | `ENCRYPTION_KEY` | recommended | separate key for encrypting stored API keys |
 | `ADMIN_EMAIL` | optional | force this email to be admin |
+| `ADMIN_PASSWORD` | optional | with `ADMIN_EMAIL`: auto-creates the admin account on every boot (6+ chars, enforced while set) |
 | `CRON_SECRET` | optional | protects `/api/cron/tick` |
 
 **No provider key env vars** — OpenRouter, Gemini, ElevenLabs, fal.ai, Serper, Razorpay, Google OAuth and Anthropic credentials are managed **only** in the admin console (Admin → AI & APIs), stored AES-256-GCM encrypted in the database. On the first boot of an upgraded install, any legacy key env vars are imported once into the DB; after that the environment is ignored for provider keys.

@@ -65,6 +65,23 @@ async function nextRole(email) {
 }
 // for EXISTING accounts (login): only ADMIN_EMAIL can elevate, never demote.
 const envRole = (cur, email) => ADMIN_EMAILS().includes(String(email).toLowerCase()) ? 'admin' : cur;
+
+// Boot-time admin seeding: set ADMIN_EMAIL + ADMIN_PASSWORD together and a
+// ready-to-use admin account is created automatically - no signup needed, so
+// you always control the admin even on a public fresh install where a
+// stranger might sign up first. While ADMIN_PASSWORD stays set, that password
+// is enforced on every boot (forgot password? just change the env var).
+async function ensureSeedAdmin() {
+  const email = (process.env.ADMIN_EMAIL || '').split(',')[0].trim().toLowerCase();
+  const pass = process.env.ADMIN_PASSWORD || '';
+  if (!email) return;
+  if (pass.length < 6) return console.warn('ADMIN_PASSWORD is set but shorter than 6 chars - admin seed skipped');
+  await q(`insert into users(email,password_hash,name,role,provider)
+    values($1,$2,'Site Admin','admin','password')
+    on conflict(email) do update set role='admin', password_hash=$2`,
+    [email, await bcrypt.hash(pass, 10)]);
+  console.log('Admin account ready: ' + email + ' (log in at /admin/login)');
+}
 const cookie = (req, name) => (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(name + '='))?.split('=')[1];
 
 app.get('/healthz', (req, res) => res.send('ok'));
@@ -513,7 +530,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('*', (req, res) => req.path.startsWith('/api') ? res.status(404).json({ error: 'Not found' }) : res.sendFile(path.join(__dirname, 'public/index.html')));
 
 const port = process.env.PORT || 3000;
-migrate().then(() => settings.importLegacyEnvKeys()).then(() => {
+migrate().then(ensureSeedAdmin).then(() => settings.importLegacyEnvKeys()).then(() => {
   startScheduler();
   app.listen(port, () => console.log('Upness.ai running on :' + port));
 }).catch(e => { console.error('DB migration failed:', e.message); process.exit(1); });
