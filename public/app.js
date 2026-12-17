@@ -23,7 +23,7 @@ const inr = n => '₹' + Number(n || 0).toLocaleString('en-IN');
 const waLink = (phone, text) => { const p = String(phone || '').replace(/\D/g, ''); return p ? `https://wa.me/${p.length === 10 ? '91' + p : p}?text=${encodeURIComponent(text || '')}` : null; };
 const list = a => (a && a.length) ? `<ul class="clean">${a.map(x => `<li>${esc(typeof x === 'string' ? x : x.title || JSON.stringify(x))}</li>`).join('')}</ul>` : '<span class="mute">-</span>';
 
-function logout() { localStorage.removeItem('upness_t'); S.token = null; S.user = null; S.tab = 'overview'; render(); }
+function logout() { localStorage.removeItem('upness_t'); S.token = null; S.user = null; S.tab = 'overview'; if (location.pathname === '/admin') return location.href = '/admin/login'; render(); }
 
 async function boot() {
   // token handed over from the Google OAuth redirect
@@ -34,6 +34,11 @@ async function boot() {
   if (S.token) {
     try { S.user = await api('/me'); S.list = await api('/businesses'); if (!S.list.find(x => x.id === S.bid)) S.bid = S.list[0]?.id || null; } catch { }
   }
+  // dedicated admin console route: admins only, and it always opens the Admin tab
+  if (location.pathname === '/admin') {
+    if (!S.user || S.user.role !== 'admin') return location.href = '/admin/login';
+    S.tab = 'admin';
+  }
   render();
 }
 // the admin module (admin.js) may load a moment after this file
@@ -42,7 +47,12 @@ document.addEventListener('adminready', () => { if (S.user?.role === 'admin' && 
 function render() {
   const root = $('#root');
   if (!S.user) return root.innerHTML = authView();
-  if (!S.list.length || S.mode === 'new') return root.innerHTML = onboardView();
+  // /admin route: admins only, always the Admin tab. Onboarding is skipped -
+  // the console must open even for an admin account with zero businesses.
+  const onAdmin = location.pathname === '/admin';
+  if (onAdmin && S.user.role !== 'admin') return location.href = '/admin/login';
+  if (onAdmin) S.tab = 'admin';
+  else if (!S.list.length || S.mode === 'new') return root.innerHTML = onboardView();
   localStorage.setItem('upness_b', S.bid);
   root.innerHTML = `<div class="app"><aside class="rail"><div class="logo">upness<b>.ai</b></div>
     <select id="bsel">${S.list.map(x => `<option value="${x.id}" ${x.id === S.bid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>

@@ -93,6 +93,23 @@ app.post('/api/auth/login', limit('login', 20, 900e3), h(async (req, res) => {
   res.json({ token: sign(user), user });
 }));
 
+// ---------- dedicated admin login (separate route for the admin console) ----------
+// POST /api/auth/admin-login: ONLY accounts with the admin role can pass.
+// Non-admins get the same generic error as a wrong password, so this endpoint
+// cannot be used to enumerate accounts. Stricter rate limit than user login.
+app.post('/api/auth/admin-login', limit('adminlogin', 5, 900e3), h(async (req, res) => {
+  const { email, password } = req.body || {};
+  const { rows } = await q('select * from users where email=$1', [(email || '').toLowerCase()]);
+  const ok = rows[0] && rows[0].password_hash && await bcrypt.compare(password || '', rows[0].password_hash);
+  const role = ok ? envRole(rows[0].role, rows[0].email) : null;
+  if (!ok || role !== 'admin') throw httpErr(401, 'Invalid admin credentials');
+  if (!rows[0].active) throw httpErr(403, 'Your account is suspended.');
+  await q('update users set last_login=now() where id=$1', [rows[0].id]);
+  const user = { id: rows[0].id, email: rows[0].email, name: rows[0].name, role, avatar: rows[0].avatar };
+  log({ userId: user.id, actor: user.email, action: 'admin_login', ip: ip(req) });
+  res.json({ token: sign(user), user });
+}));
+
 // ---------- Google OAuth 2.0 (credentials configured by the ADMIN in the admin panel) ----------
 app.get('/api/auth/google', h(async (req, res) => {
   const keys = await settings.getKeys();
@@ -477,7 +494,10 @@ app.get('/', h(async (req, res) => {
   res.set('Content-Type', 'text/html; charset=utf-8').send(renderHome(hp, origin(req)));
 }));
 app.get('/app', (req, res) => res.sendFile(path.join(__dirname, 'public/index.html')));
-app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: ${origin(req)}/sitemap.xml\n`));
+// dedicated admin routes: /admin/login (standalone login) and /admin (console)
+app.get('/admin/login', (req, res) => res.sendFile(path.join(__dirname, 'public/admin-login.html')));
+app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public/admin.html')));
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\n\nSitemap: ${origin(req)}/sitemap.xml\n`));
 app.get('/sitemap.xml', h(async (req, res) => {
   const o = origin(req);
   res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>
@@ -493,7 +513,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('*', (req, res) => req.path.startsWith('/api') ? res.status(404).json({ error: 'Not found' }) : res.sendFile(path.join(__dirname, 'public/index.html')));
 
 const port = process.env.PORT || 3000;
-migrate().then(() => {
+migrate().then(() => settings.importLegacyEnvKeys()).then(() => {
   startScheduler();
   app.listen(port, () => console.log('Upness.ai running on :' + port));
 }).catch(e => { console.error('DB migration failed:', e.message); process.exit(1); });

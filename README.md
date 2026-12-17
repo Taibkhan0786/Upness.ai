@@ -7,13 +7,15 @@ Owner picks business type, adds details + website → the AI agent analyzes and 
 ## What's inside
 
 - **User dashboard**: Overview, Leads, Research, Marketing (short videos + AI voiceovers + AI cover images), Orders & payments, Audience, Autopilot, Settings
-- **Admin panel** (`/app` → Admin tab, admins only):
+- **Dedicated admin console**:
+  - `/admin/login` — separate admin-only login page (non-admin accounts are rejected, no user enumeration)
+  - `/admin` — admin console (admins only; also available inside the app as the Admin tab)
   - **Dashboard** — site-wide monitoring: users, businesses, leads, revenue, AI calls, 14-day chart, provider status, system health
   - **Users** — promote/demote admins, suspend/activate, delete
   - **Clients** — every business with owner, counts, revenue; run the AI agent for any client, delete businesses
   - **Logs** — full user + client + AI-agent activity log with filters (login, business, leads, orders, AI, admin actions)
   - **Homepage** — customize the entire landing page (hero, features, pricing, testimonials, FAQ, footer + SEO meta/OG/canonical) without code
-  - **AI & APIs** — ALL API credentials live here (encrypted at rest), per-section AI model routing, one-click connection tests, AI usage stats
+  - **AI & APIs** — ALL API credentials live here and **only here** (encrypted at rest, `.env` is never read for keys), per-section AI model routing, one-click connection tests, AI usage stats
 - **Google OAuth 2.0** — one-click signup/login with Google (client id/secret configured in the admin panel)
 - **AI engine** — every section can use its own model:
   - **Research** → Google Gemini (`gemini-2.5-flash` default)
@@ -32,8 +34,8 @@ Node 20+, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create o
 
 1. Push this folder to GitHub.
 2. Render → New → Blueprint → select repo (uses render.yaml).
-3. Set env vars: `DATABASE_URL` (Neon or Render Postgres), `JWT_SECRET`. All provider keys can be set in the **admin panel** after first login instead of env vars.
-4. **First registered user automatically becomes admin** (or set `ADMIN_EMAIL` to force the admin email). Then log in → Admin tab → configure everything.
+3. Set env vars: `DATABASE_URL` (Neon or Render Postgres), `JWT_SECRET`, `ENCRYPTION_KEY`. Provider API keys are **not** set in env — they are configured in the admin console after first login.
+4. **First registered user automatically becomes admin** (or set `ADMIN_EMAIL` to force the admin email). Then open `/admin/login` → log in with that account → configure everything.
 5. Free plan sleeps when idle: ping `https://YOUR-APP.onrender.com/api/cron/tick?key=CRON_SECRET` every hour (cron-job.org) so the daily AI-agent runs. Paid plans run the built-in scheduler on their own.
 
 ## Admin bootstrap
@@ -41,6 +43,7 @@ Node 20+, Express, PostgreSQL (`pg`), vanilla JS dashboard. Tables auto-create o
 - If `ADMIN_EMAIL` is set, that email becomes admin on register/login.
 - Otherwise, the **first user to sign up on a fresh install becomes admin**.
 - Admins can promote other users from Admin → Users.
+- Dedicated admin login: `/admin/login` (accepts admin accounts only). Non-admins get the same generic error as a wrong password.
 
 ## Google OAuth setup (admin panel)
 
@@ -74,6 +77,7 @@ npm run dev            # http://localhost:3000
 
 - `/` = SEO landing page (edit in Admin → Homepage)
 - `/app` = dashboard (users + admin panel)
+- `/admin/login` = admin-only login · `/admin` = admin console
 
 ## Env vars
 
@@ -84,11 +88,12 @@ npm run dev            # http://localhost:3000
 | `ENCRYPTION_KEY` | recommended | separate key for encrypting stored API keys |
 | `ADMIN_EMAIL` | optional | force this email to be admin |
 | `CRON_SECRET` | optional | protects `/api/cron/tick` |
-| `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `FAL_KEY`, `SERPER_API_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional | fallbacks; the admin panel's stored keys take priority |
+
+**No provider key env vars** — OpenRouter, Gemini, ElevenLabs, fal.ai, Serper, Razorpay, Google OAuth and Anthropic credentials are managed **only** in the admin console (Admin → AI & APIs), stored AES-256-GCM encrypted in the database. On the first boot of an upgraded install, any legacy key env vars are imported once into the DB; after that the environment is ignored for provider keys.
 
 ## Security model
 
 - Users NEVER see or set API keys — everything is provisioned centrally by the admin.
-- Keys are encrypted with AES-256-GCM before hitting the database and are never returned to any client (the admin panel only shows masked previews like `sk-or…f4a2`).
-- JWT auth everywhere, per-IP rate limits, admin routes double-checked against the DB on every request (instant suspension/promotion enforcement).
-- All AI calls are logged to `api_usage` (section, provider, model, latency, errors) and shown in the admin panel.
+- Keys come **only** from the admin console — never from `.env` — are encrypted with AES-256-GCM before hitting the database and are never returned to any client (the admin panel only shows masked previews like `sk-or…f4a2`).
+- JWT auth everywhere, per-IP rate limits (stricter on `/api/auth/admin-login`), admin routes double-checked against the DB on every request (instant suspension/promotion enforcement).
+- All AI calls are logged to `api_usage` (section, provider, model, latency, errors) and shown in the admin panel. Admin console logins are logged as `admin_login`.

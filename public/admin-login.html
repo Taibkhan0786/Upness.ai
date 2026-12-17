@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Upness.ai - Admin Console Login</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#e8eef8;--mute:#9fb0c8;--line:#2a3d5c;--blue:#2d5bff;--blue-d:#1f45d6;--rose:#ff8a8e;
+--h:'Bricolage Grotesque',system-ui,sans-serif;--b:'Instrument Sans',system-ui,sans-serif}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;font:15px/1.5 var(--b);color:var(--ink);background:radial-gradient(900px 600px at 70% -10%,#1b3a8a55,transparent),#0f1b2d;min-height:100vh}
+h1,h2,h3{font-family:var(--h);margin:0;letter-spacing:-.01em}
+button,input,select,textarea{font:inherit;color:inherit}
+input,select,textarea{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:8px;background:#16273f;color:var(--ink)}
+input:focus,button:focus-visible,a:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+label{display:block;font-size:13px;color:var(--mute);margin:12px 0 5px}
+.btn{border:0;background:var(--blue);color:#fff;padding:11px 16px;border-radius:8px;font-weight:600;cursor:pointer}
+.btn:hover{background:var(--blue-d)}.btn:disabled{opacity:.55;cursor:wait}
+a{color:#8fb0ff}
+.center{min-height:100vh;display:grid;place-items:center;padding:20px}
+.auth{background:#16273f;border:1px solid #26395a;border-radius:16px;padding:30px;width:min(100%,420px);box-shadow:0 20px 60px #00000059}
+.badge{display:inline-flex;gap:8px;align-items:center;background:#0f1b2d;border:1px solid var(--line);border-radius:99px;padding:5px 13px;font-size:12.5px;font-weight:600;color:#c9d6ee;margin-bottom:14px}
+.logo{font:800 26px var(--h);letter-spacing:-.02em;color:#fff}.logo b{color:#6d94ff}
+.sub{color:var(--mute);margin:8px 0 4px;font-size:14px}
+.err{display:none;background:#3a1d23;border:1px solid #5c2a33;color:var(--rose);border-radius:8px;padding:10px 12px;margin-top:12px;font-size:14px}
+.or{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:13px;margin:16px 0}
+.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:11px;border:1px solid var(--line);border-radius:8px;background:#16273f;color:var(--ink);font-weight:600;cursor:pointer;text-decoration:none}
+.gbtn:hover{background:#1d3151}
+.small{font-size:13px}.mute{color:var(--mute)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="center">
+<form class="auth" id="alf">
+<div class="badge">🛡️ Admin Console</div>
+<div class="logo">upness<b>.ai</b></div>
+<p class="sub">Yahan sirf <b>admin accounts</b> login kar sakte hain - API keys, users, logs aur site settings yahin se manage hote hain.</p>
+<div id="err" class="err" role="alert"></div>
+<label>Email</label><input name="email" type="email" required autocomplete="email">
+<label>Password</label><input name="password" type="password" required autocomplete="current-password">
+<button class="btn" style="width:100%;margin-top:18px">Log in to Admin Console</button>
+<div id="gwrap"></div>
+<p class="small mute" style="text-align:center;margin:16px 0 0">Normal user account hai? <a href="/app">Main app se login karein</a></p>
+</form>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const err = m => { const e = $('#err'); e.textContent = m; e.style.display = 'block'; };
+(async () => {
+  // already logged in as an admin? go straight to the console
+  try {
+    const t = localStorage.getItem('upness_t');
+    if (t) {
+      const r = await fetch('/api/me', { headers: { Authorization: 'Bearer ' + t } });
+      if (r.ok && (await r.json()).role === 'admin') return location.href = '/admin';
+    }
+  } catch {}
+  // show the Google option only when OAuth is configured by the admin
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    if (cfg?.google) $('#gwrap').innerHTML = '<div class="or"><span>or</span></div><a class="gbtn" href="/api/auth/google">Continue with Google ↗</a><p class="small mute" style="margin-top:10px">Google login main app me complete hota hai - admin account se login karne par wahan Admin tab mil jayega.</p>';
+  } catch {}
+})();
+$('#alf').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button'), old = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    const r = await fetch('/api/auth/admin-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Invalid admin credentials');
+    localStorage.setItem('upness_t', d.token);
+    location.href = '/admin';
+  } catch (ex) { err(ex.message); btn.disabled = false; btn.textContent = old; }
+});
+</script>
+</body>
+</html>

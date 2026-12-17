@@ -19,23 +19,6 @@ services:
         generateValue: true
       - key: ADMIN_EMAIL         # optional - forces this email to be admin
         sync: false
-      # All provider keys below are optional env fallbacks - the recommended
-      # way is Admin panel -> AI & APIs (keys are stored encrypted in the DB).
-      - key: OPENROUTER_API_KEY
-        sync: false
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: ELEVENLABS_API_KEY
-        sync: false
-      - key: FAL_KEY
-        sync: false
-      - key: SERPER_API_KEY
-        sync: false
-      - key: RAZORPAY_KEY_ID
-        sync: false
-      - key: RAZORPAY_KEY_SECRET
-        sync: false
-      - key: GOOGLE_CLIENT_ID
-        sync: false
-      - key: GOOGLE_CLIENT_SECRET
-        sync: false
+      # API keys are NOT configured here any more - they live encrypted in the
+      # DB and are managed only from the Admin Console (/admin/login -> AI & APIs).
+      # Legacy env keys are imported once on first boot, then env is ignored.
