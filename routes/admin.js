@@ -8,6 +8,7 @@ const int = require('../lib/integrations');
 const { runAutopilot } = require('../lib/autopilot');
 const { httpErr, h, invalidateUser } = require('../lib/auth');
 const selftest = require('../lib/selftest');
+const billing = require('../lib/billing');
 
 const r = express.Router();
 const intp = (v, d, max = 1e6) => Math.min(max, Math.max(0, parseInt(v) || d));
@@ -51,8 +52,10 @@ r.get('/selftest', h(async (req, res) => res.json(await selftest.last())));
 r.get('/users', h(async (req, res) => {
   const s = str(req.query.q, 80), off = intp(req.query.page, 0, 1e4) * 50;
   const { rows } = await q(`select u.id,u.email,u.name,u.role,u.status,u.avatar,u.created_at,u.last_login_at,(u.google_sub is not null) google,
+    p.name plan_name,
     (select count(*) from businesses b where b.user_id=u.id)::int businesses
-    from users u where ($1='' or u.email ilike '%'||$1||'%' or u.name ilike '%'||$1||'%') order by u.id desc limit 50 offset $2`, [s, off]);
+    from users u left join plans p on p.id=u.plan_id
+    where ($1='' or u.email ilike '%'||$1||'%' or u.name ilike '%'||$1||'%') order by u.id desc limit 50 offset $2`, [s, off]);
   res.json(rows);
 }));
 r.get('/users/:id', h(async (req, res) => {
@@ -212,6 +215,64 @@ r.get('/models/gemini', h(async (req, res) => {
     const d = await (await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(20000) })).json();
     return (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => ({ id: m.name.replace('models/', ''), name: m.displayName }));
   }).catch(() => []));
+}));
+
+// ---------- plans & billing ----------
+r.get('/plans', h(async (req, res) => res.json(await billing.ensureDefaults())));
+r.post('/plans', h(async (req, res) => {
+  const d = req.body || {};
+  if (!str(d.name, 60)) throw httpErr(400, 'Plan name required');
+  res.json(await billing.createPlan(d));
+}));
+r.patch('/plans/:id', h(async (req, res) => {
+  const d = req.body || {};
+  const plan = await billing.updatePlan(+req.params.id, {
+    name: d.name !== undefined ? str(d.name, 60) : undefined,
+    setup_charge: d.setup_charge, monthly_charge: d.monthly_charge,
+    note: d.note !== undefined ? str(d.note, 200) : undefined,
+    features: Array.isArray(d.features) ? d.features : undefined,
+    active: d.active
+  });
+  invalidateUsersOnPlan(+req.params.id);
+  res.json(plan);
+}));
+r.delete('/plans/:id', h(async (req, res) => { await billing.deletePlan(+req.params.id); res.json({ ok: true }); }));
+async function invalidateUsersOnPlan() { /* plan pricing is read fresh each time; no user cache to clear */ }
+
+r.get('/billing/clients', h(async (req, res) => {
+  const { rows } = await q(`select u.id,u.email,u.name,u.status,u.created_at,u.last_login_at,
+    p.name plan_name, u.plan_id, u.custom_setup_charge, u.custom_monthly_charge, u.plan_since, u.plan_note,
+    (select count(*) from businesses b where b.user_id=u.id)::int businesses,
+    (select coalesce(sum(amount) filter (where status='due' or status='overdue'),0) from invoices i where i.user_id=u.id)::float due_amount,
+    (select coalesce(sum(amount) filter (where status='paid'),0) from invoices i where i.user_id=u.id)::float paid_amount
+    from users u left join plans p on p.id=u.plan_id order by (u.plan_id is null), u.id desc limit 200`);
+  res.json(rows);
+}));
+r.post('/billing/assign', h(async (req, res) => {
+  const d = req.body || {};
+  const out = await billing.assignPlan(+d.user_id, d.plan_id ? +d.plan_id : null,
+    d.setup_charge === '' || d.setup_charge === undefined ? undefined : +d.setup_charge,
+    d.monthly_charge === '' || d.monthly_charge === undefined ? undefined : +d.monthly_charge,
+    d.note);
+  invalidateUser(+d.user_id);
+  req.logMeta = { target_user: +d.user_id, plan: d.plan_id || null };
+  res.json(out);
+}));
+r.get('/billing/invoices', h(async (req, res) => {
+  if (req.query.user_id) return res.json(await billing.listInvoices(+req.query.user_id));
+  res.json(await billing.listInvoices());
+}));
+r.post('/billing/invoices/generate', h(async (req, res) => {
+  const n = await billing.generateMonthly();
+  req.logMeta = { created: n };
+  res.json({ ok: true, created: n });
+}));
+r.patch('/billing/invoices/:id', h(async (req, res) => {
+  const d = req.body || {};
+  if (d.status && !['due', 'paid', 'overdue', 'cancelled'].includes(d.status)) throw httpErr(400, 'Bad status');
+  const { rows } = await q('update invoices set status=coalesce($2,status), paid_at=case when $2=$3 then now() else paid_at end where id=$1 returning *', [+req.params.id, d.status || null, 'paid']);
+  if (!rows[0]) throw httpErr(404, 'Invoice not found');
+  res.json(rows[0]);
 }));
 
 // ---------- homepage CMS ----------

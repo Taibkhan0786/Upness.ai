@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const A = { token: localStorage.getItem('upness_t'), me: null, tab: 'dash', user: null, cache: {} };
-const TABS = [['dash', '📊', 'Dashboard'], ['users', '👥', 'Users'], ['biz', '🏢', 'Businesses'], ['logs', '🧾', 'Activity logs'], ['ai', '🧠', 'AI agents'], ['keys', '🔑', 'Credentials'], ['home', '🏠', 'Homepage'], ['platform', '⚙️', 'Platform']];
+const TABS = [['dash', '📊', 'Dashboard'], ['users', '👥', 'Users'], ['biz', '🏢', 'Businesses'], ['billing', '💰', 'Plans & billing'], ['logs', '🧾', 'Activity logs'], ['ai', '🧠', 'AI agents'], ['keys', '🔑', 'Credentials'], ['home', '🏠', 'Homepage'], ['platform', '⚙️', 'Platform']];
 const AGENTS = {
   analysis: ['Business analyst', 'Studies a new business and builds its setup'],
   research: ['Research agent', 'Trends, keywords, competitor gaps. Gemini + Google Search grounding recommended'],
@@ -79,13 +79,34 @@ const V = {
     const rows = await api('/admin/users?q=' + encodeURIComponent(A.uq || ''));
     $('#view').innerHTML = head('Users', 'Everyone who signed up. Click a row for activity log and controls.') + `
     <form class="panel row" id="uqf"><input class="grow" name="q" placeholder="Search name or email" value="${esc(A.uq || '')}"><button class="btn">Search</button></form>
-    <div class="panel">${tbl(['User', 'Role', 'Status', 'Businesses', 'Sign-in', 'Joined', 'Last login'], rows.map(u => `<tr class="click" data-act="user" data-id="${u.id}"><td><b>${esc(u.name || '-')}</b><br><span class="mute small">${esc(u.email)}</span></td><td><span class="pill ${u.role === 'admin' ? 'warn' : ''}">${u.role}</span></td><td><span class="pill ${u.status === 'active' ? 'ok' : 'bad'}">${u.status}</span></td><td>${u.businesses}</td><td>${u.google ? 'Google' : 'Email'}</td><td>${dt(u.created_at)}</td><td>${ago(u.last_login_at)}</td></tr>`))}</div><div id="udetail"></div>`;
+    <div class="panel">${tbl(['User', 'Role', 'Status', 'Plan', 'Businesses', 'Sign-in', 'Joined', 'Last login'], rows.map(u => `<tr class="click" data-act="user" data-id="${u.id}"><td><b>${esc(u.name || '-')}</b><br><span class="mute small">${esc(u.email)}</span></td><td><span class="pill ${u.role === 'admin' ? 'warn' : ''}">${u.role}</span></td><td><span class="pill ${u.status === 'active' ? 'ok' : 'bad'}">${u.status}</span></td><td>${esc(u.plan_name || '—')}</td><td>${u.businesses}</td><td>${u.google ? 'Google' : 'Email'}</td><td>${dt(u.created_at)}</td><td>${ago(u.last_login_at)}</td></tr>`))}</div><div id="udetail"></div>`;
   },
 
   async biz() {
     const rows = await api('/admin/businesses?q=' + encodeURIComponent(A.bq || ''));
     $('#view').innerHTML = head('Businesses', 'All client businesses on the platform') + `<form class="panel row" id="bqf"><input class="grow" name="q" placeholder="Search business or owner email" value="${esc(A.bq || '')}"><button class="btn">Search</button></form>
     <div class="panel">${tbl(['Business', 'Owner', 'Type', 'Leads', 'Orders', 'Videos', 'Autopilot', 'Last run', ''], rows.map(b => `<tr><td><b>${esc(b.name)}</b><br><span class="mute small">${esc(b.city || '')} ${esc(b.website || '')}</span></td><td class="small">${esc(b.owner)}</td><td>${esc(b.type)}</td><td>${b.leads}</td><td>${b.orders}</td><td>${b.content}</td><td><span class="pill ${b.autopilot ? 'ok' : ''}">${b.autopilot ? 'on' : 'off'}</span></td><td>${ago(b.last_run)}</td><td style="white-space:nowrap"><button class="btn sm ghost" data-act="runbiz" data-id="${b.id}">Run autopilot</button> <button class="btn sm danger" data-act="delbiz" data-id="${b.id}">Delete</button></td></tr>`))}</div>`;
+  },
+
+  async billing() {
+    const [plans, clients, invoices] = await Promise.all([api('/admin/plans'), api('/admin/billing/clients'), api('/admin/billing/invoices')]);
+    A.cache.plans = plans;
+    const totalMrr = clients.reduce((s, c) => s + (Number(c.custom_monthly_charge) || 0), 0);
+    const totalDue = clients.reduce((s, c) => s + (Number(c.due_amount) || 0), 0);
+    $('#view').innerHTML = head('Plans & billing', 'Apke clients, unka plan, setup charge aur monthly charge — sab yahan se control karein.') + `
+    <div class="grid g4" style="margin-bottom:16px">${kpi(clients.length, 'clients')}${kpi(inr(totalMrr), 'monthly recurring (plan charges)')}${kpi(inr(totalDue), 'unpaid invoices')}${kpi(plans.length, 'plans')}</div>
+    <div class="panel"><div class="row"><div class="grow"><h2>Plans</h2><p class="small mute">Setup charge one-time hai (invoice assign karte hi banta hai), monthly charge har mahine 1 tareekh ko auto-invoice hota hai.</p></div><button class="btn sm" data-act="newplan">+ New plan</button><button class="btn sm ghost" data-act="geninv">Generate this month's invoices</button></div>
+    ${tbl(['Plan', 'Setup ₹', 'Monthly ₹', 'Features', 'Clients', 'Active', ''], plans.map(p => { const n = clients.filter(c => c.plan_id === p.id).length; return `<tr><td><b>${esc(p.name)}</b><br><span class="mute small">${esc(p.note || '')}</span></td><td>${inr(p.setup_charge)}</td><td>${inr(p.monthly_charge)}</td><td class="small">${esc((p.features || []).join(', '))}</td><td>${n}</td><td><span class="pill ${p.active ? 'ok' : ''}">${p.active ? 'yes' : 'no'}</span></td>
+      <td style="white-space:nowrap"><button class="btn sm ghost" data-act="editplan" data-id="${p.id}">Edit</button> <button class="btn sm danger" data-act="delplan" data-id="${p.id}">Delete</button></td></tr>`; }), 'No plans yet')}</div>
+    <div class="panel"><h2>Clients — kaun kis plan par hai</h2>
+    ${tbl(['Client', 'Plan', 'Setup ₹', 'Monthly ₹', 'Businesses', 'Unpaid ₹', 'Since', ''], clients.map(c => `<tr><td><b>${esc(c.name || '-')}</b><br><span class="mute small">${esc(c.email)}</span> <span class="pill ${c.status === 'active' ? 'ok' : 'bad'}">${c.status}</span></td>
+      <td>${esc(c.plan_name || '— none —')}</td><td>${c.plan_name ? inr(c.custom_setup_charge ?? 0) : '-'}</td><td>${c.plan_name ? inr(c.custom_monthly_charge ?? 0) : '-'}</td><td>${c.businesses}</td><td>${c.due_amount ? `<span class="pill warn">${inr(c.due_amount)}</span>` : '-'}</td><td>${c.plan_since ? dt(c.plan_since) : '-'}</td>
+      <td><button class="btn sm ghost" data-act="assignplan" data-id="${c.id}" data-email="${esc(c.email)}">Assign plan</button></td></tr>`), 'No users yet')}</div>
+    <div class="panel"><h2>Invoices</h2>
+    ${tbl(['#', 'Client', 'Kind', 'Plan', 'Amount', 'Period', 'Due date', 'Status', ''], invoices.map(i => `<tr><td>${i.id}</td><td class="small">${esc(i.owner)}<br><span class="mute">${esc(i.owner_name || '')}</span></td><td><span class="pill">${esc(i.kind)}</span></td><td>${esc(i.plan_name || '-')}</td><td><b>${inr(i.amount)}</b></td><td>${esc(i.period || '-')}</td><td>${i.due_date ? dt(i.due_date) : '-'}</td>
+      <td><span class="pill ${i.status === 'paid' ? 'ok' : i.status === 'cancelled' ? '' : 'warn'}">${esc(i.status)}</span></td>
+      <td style="white-space:nowrap">${i.status !== 'paid' && i.status !== 'cancelled' ? `<button class="btn sm ghost" data-act="payinv" data-id="${i.id}">Mark paid</button> ` : ''}<button class="btn sm danger" data-act="cancelinv" data-id="${i.id}">Cancel</button></td></tr>`), 'No invoices yet')}</div>
+    <div id="plandetail"></div>`;
   },
 
   async logs() {
@@ -187,6 +208,7 @@ const act = {
   async udel(el) { if (!confirm('Delete this user and ALL their businesses and data? This cannot be undone.')) return; await busy(el, async () => { await api('/admin/users/' + el.dataset.id, { method: 'DELETE' }); toast('User deleted'); V.users(); }); },
   async runbiz(el) { await busy(el, async () => { const r = await api(`/admin/businesses/${el.dataset.id}/run`, { method: 'POST' }); toast('Autopilot: ' + r.status); V.biz(); }); },
   async delbiz(el) { if (!confirm('Delete this business and all its data?')) return; await busy(el, async () => { await api('/admin/businesses/' + el.dataset.id, { method: 'DELETE' }); V.biz(); }); },
+  async closeplan() { $('#plandetail').innerHTML = ''; },
   async testsec(el) {
     const box = $('#res-' + el.dataset.sec), f = $('#aif'), k = el.dataset.sec;
     await busy(el, async () => {
@@ -203,11 +225,40 @@ const act = {
     });
   },
   async clearkey(el) { if (!confirm('Remove this credential?')) return; await busy(el, async () => { await api('/admin/settings', { method: 'PUT', body: { secrets: { [el.dataset.k]: null } } }); V.keys(); }); },
-  async resethome(el) { if (!confirm('Reset homepage to the default content?')) return; await busy(el, async () => { await api('/admin/home/reset', { method: 'POST' }); toast('Homepage reset'); V.home(); }); }
+  async resethome(el) { if (!confirm('Reset homepage to the default content?')) return; await busy(el, async () => { await api('/admin/home/reset', { method: 'POST' }); toast('Homepage reset'); V.home(); }); },
+  async newplan(el) { planForm(); },
+  async editplan(el) { const p = (await api('/admin/plans')).find(x => x.id === +el.dataset.id); planForm(p); },
+  async delplan(el) { if (!confirm('Delete this plan? Users on it will have no plan.')) return; await busy(el, async () => { await api('/admin/plans/' + el.dataset.id, { method: 'DELETE' }); toast('Plan deleted'); V.billing(); }); },
+  async assignplan(el) {
+    const plans = await api('/admin/plans');
+    const u = (await api('/admin/users/' + el.dataset.id)).user;
+    const opts = plans.map(p => `<option value="${p.id}">${esc(p.name)} — setup ${inr(p.setup_charge)} / monthly ${inr(p.monthly_charge)}</option>`).join('');
+    $('#plandetail').innerHTML = `<div class="panel"><h2>Assign plan — ${esc(u.email)}</h2><form id="planassignf" data-user-id="${u.id}">
+    <div class="row"><select name="plan_id" class="grow"><option value="">— No plan —</option>${opts}</select></div>
+    <div class="grid g2" style="margin-top:10px"><div><label>Custom setup charge ₹ (blank = plan price)</label><input name="setup_charge" type="number" min="0" placeholder="Plan default"></div>
+    <div><label>Custom monthly charge ₹ (blank = plan price)</label><input name="monthly_charge" type="number" min="0" placeholder="Plan default"></div></div>
+    <label>Note</label><input name="note" placeholder="e.g. Agarwal clinic, advance setup, GST extra">
+    <button class="btn" style="margin-top:12px">Save assignment</button></form>
+    <p class="small mute">Saving a plan with a setup charge creates the one-time setup invoice immediately.</p></div>`;
+    $('#plandetail').scrollIntoView({ behavior: 'smooth' });
+  },
+  async payinv(el) { await busy(el, async () => { await api('/admin/billing/invoices/' + el.dataset.id, { method: 'PATCH', body: { status: 'paid' } }); toast('Invoice marked paid'); V.billing(); }); },
+  async cancelinv(el) { if (!confirm('Cancel this invoice?')) return; await busy(el, async () => { await api('/admin/billing/invoices/' + el.dataset.id, { method: 'PATCH', body: { status: 'cancelled' } }); toast('Invoice cancelled'); V.billing(); }); },
+  async geninv(el) { await busy(el, async () => { const r = await api('/admin/billing/invoices/generate', { method: 'POST' }); toast(r.created + ' monthly invoices created'); V.billing(); }); }
 };
 const routeFrom = (f, k) => ({ provider: f[k + '_provider'].value, model: f[k + '_model'].value.trim(), grounding: !!f[k + '_grounding']?.checked });
 const collectKeys = f => { const o = {}; for (const [, items] of KEYS) for (const [k] of items) { const v = f[k]?.value.trim(); if (v) o[k] = v; } return o; };
 const lines = v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => x.split('|').map(p => p.trim()));
+function planForm(p) {
+  const box = $('#plandetail'); if (!box) return;
+  box.innerHTML = `<div class="panel"><h2>${p ? 'Edit plan' : 'New plan'}</h2><form id="planf" ${p ? `data-edit-id="${p.id}"` : ''}>
+  <div class="grid g2"><div><label>Plan name</label><input name="name" required value="${esc(p?.name || '')}"></div><div><label>Note (shown in list)</label><input name="note" value="${esc(p?.note || '')}"></div>
+  <div><label>Setup charge ₹ (one-time)</label><input name="setup_charge" type="number" min="0" value="${p?.setup_charge ?? 0}"></div><div><label>Monthly charge ₹</label><input name="monthly_charge" type="number" min="0" value="${p?.monthly_charge ?? 0}"></div></div>
+  <label>Features, comma separated</label><input name="features" value="${esc((p?.features || []).join(', '))}">
+  <label class="toggle" style="margin-top:12px"><input type="checkbox" name="active" ${p?.active !== false ? 'checked' : ''}> Active (can be assigned)</label>
+  <div class="row" style="margin-top:12px"><button class="btn">${p ? 'Save plan' : 'Create plan'}</button>${p ? `<button type="button" class="btn ghost" data-act="closeplan">Cancel</button>` : ''}</div></form></div>`;
+  box.scrollIntoView({ behavior: 'smooth' });
+}
 
 document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'); if (a) { act[a.dataset.act]?.(a, e); return; }
@@ -230,6 +281,19 @@ document.addEventListener('submit', async e => {
       await api('/admin/settings', { method: 'PUT', body: { config: { routes, media } } }); toast('AI settings saved');
     }
     else if (id === 'kf') { await api('/admin/settings', { method: 'PUT', body: { secrets: collectKeys(f) } }); toast('Credentials saved'); V.keys(); }
+    else if (id === 'planf') {
+      const d = fd(f);
+      const body = { name: d.name, note: d.note, setup_charge: +d.setup_charge || 0, monthly_charge: +d.monthly_charge || 0, features: (d.features || '').split(',').map(x => x.trim()).filter(Boolean), active: f.active.checked };
+      const editId = f.getAttribute('data-edit-id');
+      if (editId) { await api('/admin/plans/' + editId, { method: 'PATCH', body }); }
+      else await api('/admin/plans', { method: 'POST', body });
+      toast('Plan saved'); V.billing();
+    }
+    else if (id === 'planassignf') {
+      const d = fd(f);
+      await api('/admin/billing/assign', { method: 'POST', body: { user_id: +f.getAttribute('data-user-id'), plan_id: d.plan_id || null, setup_charge: d.setup_charge, monthly_charge: d.monthly_charge, note: d.note } });
+      toast('Plan assigned'); V.billing();
+    }
     else if (id === 'pf') {
       await api('/admin/settings', { method: 'PUT', body: { config: { features: { signup_enabled: f.signup_enabled.checked, google_signup: f.google_signup.checked, maintenance: f.maintenance.checked, announcement: f.announcement.value }, limits: { ai_calls_per_user_per_day: f.ai_calls_per_user_per_day.value, max_businesses_per_user: f.max_businesses_per_user.value } } } });
       toast('Platform settings saved');

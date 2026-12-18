@@ -5,11 +5,14 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { q, migrate } = require('./lib/db');
-const { TYPES } = require('./lib/presets');
+const { TYPES, BOOKING_TYPES } = require('./lib/presets');
 const S = require('./lib/settings');
 const int = require('./lib/integrations');
 const SV = require('./lib/services');
 const landing = require('./lib/landing');
+const wa = require('./lib/whatsapp');
+const booking = require('./lib/booking');
+const billing = require('./lib/billing');
 const { SECRET, httpErr, h, sign, auth, requireAdmin, invalidateUser } = require('./lib/auth');
 const { runAutopilot, tick, startScheduler } = require('./lib/autopilot');
 
@@ -281,6 +284,181 @@ app.post('/api/b/:bid/orders/:id/paylink', auth, biz, h(async (req, res) => {
   if (!(Number(o.amount) > 0)) throw httpErr(400, 'Set an amount first');
   res.json(await SV.ensurePayLink(req.biz, o));
 }));
+
+// ---------- appointments / booking automation ----------
+app.get('/api/b/:bid/appointments', auth, biz, h(async (req, res) => {
+  const [rows, stats, waConn] = await Promise.all([
+    q(`select * from appointments where business_id=$1 order by starts_at desc limit 200`, [req.biz.id]),
+    booking.stats(req.biz.id),
+    wa.connection(req.biz.id)
+  ]);
+  res.json({ appointments: rows.rows, stats, whatsapp: waConn });
+}));
+app.get('/api/b/:bid/appointments/slots', auth, biz, h(async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  res.json({ date, slots: await booking.freeSlots(req.biz.id, date, req.biz.type) });
+}));
+app.post('/api/b/:bid/appointments', auth, biz, limit('appt', 60, 3600e3), h(async (req, res) =>
+  res.json(await booking.book(req.biz, { ...req.body, source: 'dashboard' }))));
+app.patch('/api/b/:bid/appointments/:id', auth, biz, h(async (req, res) => {
+  const d = req.body || {};
+  if (d.status === 'cancelled') return res.json(await booking.cancel(req.biz, +req.params.id, false));
+  res.json(await booking.mark(req.biz, +req.params.id, d.status));
+}));
+app.delete('/api/b/:bid/appointments/:id', auth, biz, h(async (req, res) => { await booking.cancel(req.biz, +req.params.id, false); res.json({ ok: true }); }));
+app.post('/api/b/:bid/appointments/:id/notify', auth, biz, limit('wan', 40, 3600e3), h(async (req, res) => {
+  const a = (await q('select * from appointments where id=$1 and business_id=$2', [+req.params.id, req.biz.id])).rows[0];
+  if (!a) throw httpErr(404, 'Appointment not found');
+  const kind = ['confirm', 'reminder', 'today', 'noshow', 'cancelled'].includes(req.body?.kind) ? req.body.kind : 'confirm';
+  await booking.notifyAppointment(req.biz, a, kind);
+  res.json({ ok: true, kind });
+}));
+
+// public booking page + API (no login needed - customers use this)
+app.get('/book/:slug', h(async (req, res) => {
+  const b = (await q('select name,slug,type,city,phone from businesses where slug=$1', [req.params.slug])).rows[0];
+  if (!b) return res.status(404).send('Not found');
+  const t = TYPES[b.type] || TYPES.other, e = landing.esc;
+  res.set('Cache-Control', 'no-cache').send(`<!doctype html><html lang="en"><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Book - ${e(b.name)}</title><style>
+:root{--a:${b.type === 'clinic' || b.type === 'hospital' ? '#0b8a96' : b.type === 'salon' ? '#c2477a' : b.type === 'gym' ? '#16a34a' : b.type === 'cafe' ? '#b45309' : b.type === 'restaurant' ? '#d3361b' : '#2d5bff'}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui;background:#f5f7f9;color:#111}
+.wrap{max-width:520px;margin:0 auto;padding:24px 16px 60px}
+.card{background:#fff;border:1px solid #e3e8ee;border-radius:14px;padding:20px;margin-bottom:14px}
+h1{font-size:22px;margin:0 0 2px}h2{font-size:17px;margin:0 0 10px}.mu{color:#64748b;font-size:14px}
+input,select,textarea{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:9px;font:inherit;margin:4px 0 10px}
+button{background:var(--a);color:#fff;border:0;padding:12px 16px;border-radius:9px;font-weight:700;font-size:16px;cursor:pointer;width:100%}
+button:disabled{opacity:.5}.slots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0 12px}
+.slot{padding:9px 2px;border:1.5px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;cursor:pointer;font-weight:600}
+.slot.on{border-color:var(--a);background:var(--a);color:#fff}.slot.off{opacity:.35;cursor:not-allowed;text-decoration:line-through}
+.days{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0 12px}
+.day{padding:9px 2px;border:1.5px solid #cbd5e1;border-radius:8px;background:#fff;text-align:center;cursor:pointer}
+.day.on{border-color:var(--a);background:var(--a);color:#fff}.ok{color:#059669;font-weight:700}.err{color:#dc2626;font-weight:700}
+label{font-size:13px;color:#475569;font-weight:600}
+</style></head><body><div class=wrap>
+<div class=card><h1>${t.icon} ${e(b.name)}</h1><p class=mu>${e(t.label)}${b.city ? ' · ' + e(b.city) : ''} · Book your slot online, confirmation WhatsApp par aa jayega.</p></div>
+<div class=card id=main><h2>Pick a day</h2><div class=days id=days></div><h2>Pick a time</h2><div class=slots id=slots></div>
+<form id=f style="display:none"><label>Your name</label><input name=name required>
+<label>WhatsApp number</label><input name=phone required placeholder="10-digit mobile" inputmode=tel>
+<label>${b.type === 'clinic' || b.type === 'hospital' ? 'Doctor / department' : 'Service'}</label><input name=service placeholder="${b.type === 'clinic' || b.type === 'hospital' ? 'e.g. Dr. Sharma, general' : 'e.g. ' + e(t.orders.split(' ')[0])}">
+<label>Anything we should know?</label><textarea name=notes rows=2></textarea>
+<button id=go>Confirm booking</button><p id=m></p></form></div>
+<script>
+const days=[...Array(10)].map((_,i)=>{const d=new Date();d.setDate(d.getDate()+i);return d});
+let day=0,slot=null;
+const fmt=d=>d.toLocaleDateString('en-IN',{weekday:'short',day:'2-digit',month:'short'});
+const iso=d=>d.toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+function drawDays(){document.getElementById('days').innerHTML=days.map((d,i)=>'<div class="day'+(i===day?' on':'')+'" data-i="'+i+'">'+fmt(d)+'</div>').join('')}
+async function loadSlots(){const r=await fetch('/api/public/book/${e(b.slug)}/slots?date='+iso(days[day]));const s=await r.json();
+document.getElementById('slots').innerHTML=(s.slots||[]).map(x=>'<div class="slot'+(x.taken?' off':'')+'" data-s="'+x.slot+'" data-t="'+x.taken+'">'+x.slot+'</div>').join('')||'<p class=mu>No slots left that day.</p>';
+document.querySelectorAll('.slot:not(.off)').forEach(el=>el.onclick=()=>{document.querySelectorAll('.slot').forEach(x=>x.classList.remove('on'));el.classList.add('on');slot=el.dataset.s;document.getElementById('f').style.display='block';document.getElementById('f').scrollIntoView({behavior:'smooth'})});}
+document.getElementById('days').onclick=e=>{const d=e.target.closest('.day');if(!d)return;day=+d.dataset.i;slot=null;drawDays();loadSlots()};
+drawDays();loadSlots();
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const fd=Object.fromEntries(new FormData(e.target));fd.date=iso(days[day]);fd.slot=slot;
+if(!slot){document.getElementById('m').className='err';document.getElementById('m').textContent='Pehle time slot chuniye.';return}
+const b=document.getElementById('go');b.disabled=true;b.textContent='Booking...';
+const r=await fetch('/api/public/book/${e(b.slug)}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fd)});
+const d=await r.json();b.disabled=false;b.textContent='Confirm booking';
+document.getElementById('m').className=d.ok?'ok':'err';
+document.getElementById('m').textContent=d.ok?'✅ Booked! Confirmation WhatsApp par bhej diya gaya hai.':'⚠️ '+d.error};
+</script></div></body></html>`);
+}));
+app.get('/api/public/book/:slug/slots', h(async (req, res) => {
+  const b = (await q('select id,type from businesses where slug=$1', [req.params.slug])).rows[0];
+  if (!b) throw httpErr(404, 'Not found');
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  res.json({ date, slots: await booking.freeSlots(b.id, date, b.type) });
+}));
+app.post('/api/public/book/:slug', limit('book', 20, 3600e3), h(async (req, res) => {
+  const b = (await q('select * from businesses where slug=$1', [req.params.slug])).rows[0];
+  if (!b) throw httpErr(404, 'Not found');
+  const a = await booking.book(b, { ...req.body, source: 'booking page' });
+  res.json({ ok: true, id: a.id, when: booking.ist(a.starts_at) });
+}));
+
+// ---------- notes ----------
+app.get('/api/b/:bid/notes', auth, biz, h(async (req, res) =>
+  res.json((await q('select * from notes where business_id=$1 order by pinned desc, created_at desc limit 200', [req.biz.id])).rows)));
+app.post('/api/b/:bid/notes', auth, biz, h(async (req, res) => {
+  const d = req.body || {};
+  if (!(d.body || '').trim()) throw httpErr(400, 'Note text required');
+  res.json((await q('insert into notes(business_id,customer_name,customer_phone,body,pinned) values($1,$2,$3,$4,$5) returning *',
+    [req.biz.id, (d.customer_name || '').slice(0, 120) || null, (d.customer_phone || '').slice(0, 30) || null, String(d.body).slice(0, 2000), !!d.pinned])).rows[0]);
+}));
+app.patch('/api/b/:bid/notes/:id', auth, biz, h(async (req, res) => {
+  const d = req.body || {};
+  const { rows } = await q('update notes set pinned=coalesce($3,pinned) where id=$1 and business_id=$2 returning *', [+req.params.id, req.biz.id, d.pinned === undefined ? null : !!d.pinned]);
+  if (!rows[0]) throw httpErr(404, 'Note not found'); res.json(rows[0]);
+}));
+app.delete('/api/b/:bid/notes/:id', auth, biz, h(async (req, res) => { await q('delete from notes where id=$1 and business_id=$2', [+req.params.id, req.biz.id]); res.json({ ok: true }); }));
+
+// ---------- prescriptions (clinic / hospital) ----------
+app.get('/api/b/:bid/prescriptions', auth, biz, h(async (req, res) =>
+  res.json((await q('select * from prescriptions where business_id=$1 order by id desc limit 200', [req.biz.id])).rows)));
+app.post('/api/b/:bid/prescriptions', auth, biz, h(async (req, res) => {
+  const d = req.body || {};
+  if (!(d.patient_name || '').trim()) throw httpErr(400, 'Patient name required');
+  const meds = Array.isArray(d.medicines) ? d.medicines.slice(0, 15).map(m => ({ name: String(m.name || '').slice(0, 120), dose: String(m.dose || '').slice(0, 80), when: String(m.when || '').slice(0, 80) })) : [];
+  res.json((await q(`insert into prescriptions(business_id,patient_name,patient_phone,age,gender,diagnosis,medicines,advice,followup,doctor)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+    [req.biz.id, String(d.patient_name).slice(0, 120), (d.patient_phone || '').slice(0, 30) || null,
+      Number.isInteger(+d.age) && +d.age > 0 ? Math.min(120, +d.age) : null, ['male', 'female', 'other'].includes(d.gender) ? d.gender : null,
+      (d.diagnosis || '').slice(0, 500) || null, JSON.stringify(meds), (d.advice || '').slice(0, 1000) || null,
+      /^\d{4}-\d{2}-\d{2}$/.test(d.followup || '') ? d.followup : null, (d.doctor || '').slice(0, 120) || null])).rows[0]);
+}));
+app.delete('/api/b/:bid/prescriptions/:id', auth, biz, h(async (req, res) => { await q('delete from prescriptions where id=$1 and business_id=$2', [+req.params.id, req.biz.id]); res.json({ ok: true }); }));
+app.post('/api/b/:bid/prescriptions/:id/whatsapp', auth, biz, limit('wan', 40, 3600e3), h(async (req, res) => {
+  const rx = (await q('select * from prescriptions where id=$1 and business_id=$2', [+req.params.id, req.biz.id])).rows[0];
+  if (!rx) throw httpErr(404, 'Prescription not found');
+  if (!rx.patient_phone) throw httpErr(400, 'Patient phone missing on this prescription');
+  const meds = (rx.medicines || []).map((m, i) => `${i + 1}. ${m.name}${m.dose ? ' - ' + m.dose : ''}${m.when ? ' (' + m.when + ')' : ''}`).join('\n');
+  const text = `🩺 ${req.biz.name} - Prescription\n\nPatient: ${rx.patient_name}\n${rx.diagnosis ? 'Diagnosis: ' + rx.diagnosis + '\n' : ''}\nMedicines:\n${meds || '-'}\n${rx.advice ? '\nAdvice: ' + rx.advice + '\n' : ''}${rx.followup ? 'Follow-up: ' + rx.followup + '\n' : ''}${rx.doctor ? '\n— ' + rx.doctor : ''}`;
+  await wa.sendBusiness(req.biz.id, rx.patient_phone, text, 'prescription', rx.id);
+  res.json({ ok: true });
+}));
+
+// ---------- WhatsApp connection (per business) ----------
+app.get('/api/b/:bid/whatsapp', auth, biz, h(async (req, res) => {
+  const c = await wa.connection(req.biz.id);
+  const msgs = (await q('select id,to_phone,body,kind,status,provider,error,created_at from whatsapp_messages where business_id=$1 order by id desc limit 50', [req.biz.id])).rows;
+  res.json({ connection: c, messages: msgs });
+}));
+app.put('/api/b/:bid/whatsapp', auth, biz, h(async (req, res) => {
+  const d = req.body || {};
+  if (d.provider && !['meta', 'third_party'].includes(d.provider)) throw httpErr(400, 'Provider must be meta or third_party');
+  res.json(await wa.saveConnection(req.biz.id, d));
+}));
+app.post('/api/b/:bid/whatsapp/verify', auth, biz, limit('wav', 10, 3600e3), h(async (req, res) => res.json(await wa.verify(req.biz.id))));
+app.post('/api/b/:bid/whatsapp/send', auth, biz, limit('wan', 40, 3600e3), h(async (req, res) => {
+  const d = req.body || {};
+  if (!d.to || !d.text) throw httpErr(400, 'to and text required');
+  await wa.sendBusiness(req.biz.id, d.to, d.text, 'manual');
+  res.json({ ok: true });
+}));
+// Meta webhook: verification (GET) + inbound events (POST)
+app.get('/api/whatsapp/webhook', (req, res) => {
+  if (process.env.WHATSAPP_VERIFY_TOKEN && req.query['hub.verify_token'] === process.env.WHATSAPP_VERIFY_TOKEN)
+    return res.status(200).send(req.query['hub.challenge']);
+  res.sendStatus(403);
+});
+app.post('/api/whatsapp/webhook', async (req, res) => {
+  try {
+    const bid = await wa.webhookUser(req.query.verify, req.body);
+    if (bid) {
+      const b = (await q('select * from businesses where id=$1', [bid])).rows[0];
+      const val = ((req.body.entry || [])[0]?.changes || [])[0]?.value || {};
+      for (const m of (val.messages || [])) {
+        if (!m.from) continue;
+        const txt = (m.text?.body || '').toLowerCase();
+        if (/^(cancel|cancel karna|cancel karo)\b/.test(txt)) {
+          const a = (await q(`select * from appointments where business_id=$1 and customer_phone=$2 and status in ('booked','confirmed') and starts_at > now() - interval '1 day' order by starts_at limit 1`, [bid, wa.cleanPhone(m.from)])).rows[0];
+          if (a) await booking.cancel(b, a.id, true).catch(() => { });
+        }
+      }
+    }
+  } catch (e) { console.error('wa webhook', e.message); }
+  res.sendStatus(200);
+});
 
 // ---------- audience ----------
 app.get('/api/b/:bid/audience', auth, biz, h(async (req, res) => {

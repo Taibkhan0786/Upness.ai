@@ -25,6 +25,22 @@ const THEMES = {
     ideas: ['Health myth vs fact', 'What to expect in your first visit', 'Seasonal health tip', 'Meet the doctor'],
     playbook: [{ t: 'Reply to new patient enquiries', tab: 'leads' }, { t: 'Send appointment links and fees', tab: 'orders' }, { t: 'Post a health myth vs fact video', tab: 'marketing', idea: 'Health myth vs fact' }, { t: 'Research seasonal health topics', tab: 'research', topic: 'seasonal health awareness topics' }]
   },
+  cafe: {
+    fonts: F('Caveat:wght@600;700', 'Karla:wght@400;500;700'), h: "'Caveat',cursive", b: "'Karla',sans-serif",
+    v: { paper: '#fbf6ef', card: '#fffdf9', ink: '#2d1f14', mute: '#8a7460', line: '#e9dbc8', blue: '#b45309', 'blue-d': '#92400e', soft: '#f6ead9', soft2: '#f2e3cd', 'soft-ink': '#7c4a12', tint: '#fdf3e3', rail: '#2d1f14', railtext: '#e8d9c5', railhover: '#463122', railline: '#5e4633', pulse: 'linear-gradient(120deg,#2d1f14,#b45309)', r: '20px', rs: '12px', btnr: '12px', hw: '700' },
+    emoji: '☕', greet: 'Cafe counter', vocab: { leads: 'Guest enquiries', lead: 'guest', orders: 'Orders & tables', marketing: 'Cafe reels', audience: 'Followers' }, icons: { leads: '🙋', orders: '🧾', marketing: '🥐' },
+    ph: { items: '2 cappuccino + 1 cheesecake', notes: 'Table size, orders, dietary needs', source: 'Google Maps / Instagram / walk-in', amount: 'Bill (₹)' },
+    ideas: ['Signature brew close-up', 'Cafe ambience walk-through', 'New menu item launch', 'Customer enjoying their favourite'],
+    playbook: [{ t: 'Post today\'s special', tab: 'marketing', idea: 'Today\'s special brew or bake' }, { t: 'Check table bookings for today', tab: 'orders' }, { t: 'Follow up guest enquiries', tab: 'leads' }, { t: 'Find trending cafe content', tab: 'research', topic: 'cafe content trends' }]
+  },
+  hospital: {
+    fonts: F('IBM+Plex+Sans:wght@600;700', 'IBM+Plex+Sans:wght@400;500'), h: "'IBM Plex Sans',sans-serif", b: "'IBM Plex Sans',sans-serif",
+    v: { paper: '#f2f6fa', card: '#ffffff', ink: '#12253d', mute: '#5b7089', line: '#d3dfec', blue: '#1d6fb8', 'blue-d': '#155a96', soft: '#e5eef7', soft2: '#dbe8f4', 'soft-ink': '#124c7d', tint: '#e3effa', rail: '#12253d', railtext: '#c8d8ea', railink: '#fff', railhover: '#1c3452', railline: '#2e4a6e', pulse: 'linear-gradient(120deg,#12253d,#1d6fb8)', r: '6px', rs: '4px', btnr: '4px', hw: '700' },
+    emoji: '🏥', greet: 'Hospital front desk', vocab: { leads: 'Patient enquiries', lead: 'patient', orders: 'Appointments', marketing: 'Health videos', audience: 'Followers' }, icons: { leads: '🧑‍⚕️', orders: '🗓️', marketing: '🏥' },
+    ph: { items: 'Cardiology OPD, Dr. Mehta, 11am', notes: 'Department, doctor, preferred time', source: 'Google / referral / ambulance', amount: 'Fee (₹)' },
+    ideas: ['Department explainer in 40 seconds', 'Patient success story', 'Emergency awareness reel', 'Health checkup camp announcement'],
+    playbook: [{ t: 'Reply to patient enquiries', tab: 'leads' }, { t: 'Confirm today\'s OPD appointments', tab: 'orders' }, { t: 'Post a health awareness video', tab: 'marketing', idea: 'Emergency awareness reel' }, { t: 'Research health awareness days', tab: 'research', topic: 'health awareness days this month' }]
+  },
   gym: {
     fonts: F('Barlow+Condensed:wght@600;700;800', 'Barlow:wght@400;500;600'), h: "'Barlow Condensed',sans-serif", b: "'Barlow',sans-serif",
     v: { paper: '#0d0f13', card: '#161a21', ink: '#eef1f5', mute: '#98a3b3', line: '#272d38', blue: '#c6ff00', 'blue-d': '#aee000', soft: '#1e232c', soft2: '#252b36', 'soft-ink': '#c9d1de', tint: '#1d2810', onblue: '#0d0f13', rail: '#08090c', railtext: '#aeb7c4', railink: '#c6ff00', railhover: '#171b22', railline: '#272d38', pulse: 'linear-gradient(120deg,#161a21,#2a3a00)', r: '6px', rs: '4px', btnr: '4px', ht: 'uppercase', hw: '800', rose: '#ff5d63', mint: '#37d48a' },

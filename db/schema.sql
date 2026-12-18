@@ -64,3 +64,60 @@ create table if not exists usage_log(
   created_at timestamptz default now());
 create index if not exists ix_usage_time on usage_log(created_at desc);
 create index if not exists ix_usage_user on usage_log(user_id, created_at desc);
+
+-- ---------- appointments (booking automation) ----------
+create table if not exists appointments(
+  id serial primary key, business_id int not null references businesses(id) on delete cascade,
+  customer_name text not null, customer_phone text not null, service text, staff text,
+  starts_at timestamptz not null, ends_at timestamptz,
+  status text default 'booked', source text default 'dashboard', notes text,
+  created_at timestamptz default now());
+create index if not exists ix_appt_biz on appointments(business_id, starts_at desc);
+create index if not exists ix_appt_status on appointments(business_id, status);
+
+-- ---------- notes (per business, per customer) ----------
+create table if not exists notes(
+  id serial primary key, business_id int not null references businesses(id) on delete cascade,
+  customer_name text, customer_phone text, body text not null, pinned boolean default false,
+  created_at timestamptz default now());
+create index if not exists ix_notes_biz on notes(business_id, created_at desc);
+
+-- ---------- prescriptions (clinic / hospital) ----------
+create table if not exists prescriptions(
+  id serial primary key, business_id int not null references businesses(id) on delete cascade,
+  patient_name text not null, patient_phone text, age int, gender text,
+  diagnosis text, medicines jsonb default '[]'::jsonb, advice text, followup date,
+  doctor text, created_at timestamptz default now());
+create index if not exists ix_rx_biz on prescriptions(business_id, created_at desc);
+
+-- ---------- WhatsApp ----------
+create table if not exists whatsapp_connections(
+  business_id int primary key references businesses(id) on delete cascade,
+  provider text default 'meta', phone_number_id text, waba_id text, display_phone text,
+  app_id text, app_secret text, token text, third_party_url text, third_party_key text,
+  verified_name text, status text default 'pending', last_check timestamptz, last_check_note text,
+  created_at timestamptz default now(), updated_at timestamptz default now());
+create table if not exists whatsapp_messages(
+  id bigserial primary key, business_id int references businesses(id) on delete cascade,
+  to_phone text, body text, kind text, status text, provider text, msg_id text, ref_id int,
+  error text, ms int, created_at timestamptz default now());
+create index if not exists ix_wa_msg_biz on whatsapp_messages(business_id, created_at desc);
+
+-- ---------- plans + billing (admin) ----------
+create table if not exists plans(
+  id serial primary key, name text unique not null, setup_charge numeric(12,2) default 0,
+  monthly_charge numeric(12,2) default 0, note text, features jsonb default '[]'::jsonb,
+  active boolean default true, created_at timestamptz default now());
+create table if not exists invoices(
+  id serial primary key, user_id int not null references users(id) on delete cascade,
+  plan_id int references plans(id) on delete set null,
+  kind text default 'monthly', amount numeric(12,2) default 0, period text,
+  due_date date, status text default 'due', paid_at timestamptz, note text,
+  created_at timestamptz default now());
+create index if not exists ix_inv_user on invoices(user_id, created_at desc);
+
+alter table users add column if not exists plan_id int references plans(id) on delete set null;
+alter table users add column if not exists custom_setup_charge numeric(12,2);
+alter table users add column if not exists custom_monthly_charge numeric(12,2);
+alter table users add column if not exists plan_note text;
+alter table users add column if not exists plan_since timestamptz;
