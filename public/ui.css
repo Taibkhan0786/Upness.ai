@@ -80,3 +80,8 @@ ul.clean{margin:6px 0;padding-left:18px}ul.clean li{margin:2px 0}
 .board .task b{font-family:var(--h);font-weight:var(--hw);text-transform:var(--ht)}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin:-4px 0 14px}
 body{background:var(--paper)}
+
+/* Instagram connect */
+.igcard{border:1px solid var(--line);border-radius:var(--rs);padding:14px;background:var(--card);margin-top:10px}
+.igpic{width:56px;height:56px;border-radius:50%;object-fit:cover;border:2px solid var(--line)}
+.igpic-ph{display:grid;place-items:center;font-size:24px;background:linear-gradient(45deg,#f09433,#e6683c,#dc2743,#cc2366,#bc1888);border:none;color:#fff}

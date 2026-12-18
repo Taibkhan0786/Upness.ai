@@ -147,7 +147,7 @@ r.put('/settings', h(async (req, res) => {
   }
   if (config.media) {
     patch.media = {};
-    for (const k of ['image_model', 'image_size', 'video_model', 'elevenlabs_voice', 'elevenlabs_model']) if (config.media[k] !== undefined) patch.media[k] = str(config.media[k], 120);
+    for (const k of ['image_provider', 'image_model', 'image_size', 'fal_image_model', 'fal_image_size', 'video_mode', 'video_model', 'openai_video_style', 'elevenlabs_voice', 'elevenlabs_model']) if (config.media[k] !== undefined) patch.media[k] = str(config.media[k], 300);
   }
   if (config.features) {
     patch.features = {};
@@ -190,6 +190,14 @@ r.post('/test/:target', h(async (req, res) => {
     info = `ElevenLabs OK. ${d.character_count ?? '?'} / ${d.character_limit ?? '?'} characters used (${d.tier || 'plan'})`;
   } else if (t === 'fal') {
     await need('fal_api_key'); info = 'fal.ai key saved. It is verified on the first image or video generation.';
+  } else if (t === 'openai') {
+    const key = await need('openai_api_key');
+    const x = await T('https://api.openai.com/v1/models?limit=1', { headers: { Authorization: 'Bearer ' + key } });
+    if (!x.ok) throw httpErr(400, (await x.json().catch(() => ({}))).error?.message || 'Invalid OpenAI key');
+    info = 'OpenAI key OK (GPT images' + (((await S.config()).media.video_mode || 'gpt') !== 'fal' ? ' + GPT video scene render' : '') + ')';
+  } else if (t === 'instagram') {
+    await need('instagram_client_id'); await need('instagram_client_secret');
+    info = 'Saved. Add the redirect URI (shown on the user Instagram tab) in your Instagram app settings.';
   } else if (t === 'serper') {
     const x = await T('https://google.serper.dev/account', { headers: { 'X-API-KEY': await need('serper_api_key') } });
     if (!x.ok) throw httpErr(400, 'Invalid Serper key'); info = 'Serper key OK';

@@ -3,7 +3,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const S = { cfg: {}, sys: {}, token: localStorage.getItem('upness_t'), user: null, list: [], types: {}, bid: +localStorage.getItem('upness_b') || null, tab: 'overview', mode: 'login', ob: { type: null } };
 const b = () => S.list.find(x => x.id === S.bid);
 const T = () => THEMES[(S.mode === 'new' || !b()) ? S.ob.type : b().type] || THEMES.other;
-const tabs = () => { const t = T(); const medical = ['clinic', 'hospital'].includes((S.mode === 'new' ? S.ob.type : b()?.type)); const base = [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['bookings', '📅', medical ? 'Appointments' : 'Bookings'], ['orders', t.icons.orders, t.vocab.orders]]; if (medical) base.push(['prescriptions', '💊', 'Prescriptions']); base.push(['notes', '📝', 'Notes'], ['whatsapp', '💬', 'WhatsApp'], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']); return base; };
+const tabs = () => { const t = T(); const medical = ['clinic', 'hospital'].includes((S.mode === 'new' ? S.ob.type : b()?.type)); const base = [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['bookings', '📅', medical ? 'Appointments' : 'Bookings'], ['orders', t.icons.orders, t.vocab.orders]]; if (medical) base.push(['prescriptions', '💊', 'Prescriptions']); base.push(['notes', '📝', 'Notes'], ['whatsapp', '💬', 'WhatsApp'], ['instagram', '📸', 'Instagram'], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']); return base; };
 
 async function api(path, o = {}) {
   const r = await fetch('/api' + path, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined });
@@ -174,6 +174,24 @@ const views = {
     prov.addEventListener('change', sync); sync();
   },
 
+  async instagram() {
+    const d = await bapi('/instagram'), c = d.connection, B = b();
+    const prof = c ? `<div class="igcard"><div class="row"><div>${c.profile_pic ? `<img src="${esc(c.profile_pic)}" alt="" class="igpic">` : `<div class="igpic igpic-ph">📸</div>`}</div>
+      <div class="grow"><b>@${esc(c.username)}</b>${c.full_name ? ` <span class="mute small">· ${esc(c.full_name)}</span>` : ''}<br>
+      <span class="mute small">${c.account_type ? esc(c.account_type) + ' account · ' : ''}${c.provider === 'oauth' ? 'connected via Instagram login' : 'connected manually'}${c.followers != null ? ' · ' + Number(c.followers).toLocaleString('en-IN') + ' followers' : ''}${c.media_count != null ? ' · ' + c.media_count + ' posts' : ''}</span></div>
+      <span class="pill ${c.status === 'connected' ? 'ok' : 'warn'}">${esc(c.status)}</span></div></div>` : '<p class="empty">No Instagram account connected yet.</p>';
+    $('#view').innerHTML = `<div class="head"><div><h1>Instagram</h1><p>Apna Instagram business account connect kariye — followers track honge, reels ready-to-post banengi aur growth plan aapke account ke hisaab se banega.</p></div></div>
+    <div class="panel"><h2>Connected account</h2>${prof}
+    ${c ? `<div class="row" style="margin-top:10px"><a class="btn sm ghost" style="text-decoration:none" href="https://instagram.com/${esc(c.username)}" target="_blank" rel="noopener">Open profile</a><button class="btn sm ghost" data-act="igrefresh">Refresh stats</button><button class="btn sm danger" data-act="igdisconnect">Disconnect</button></div>` : ''}</div>
+    <div class="panel"><h2>Connect your Instagram</h2>
+    <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px" href="${esc(`/api/b/${S.bid}/instagram/connect?token=${encodeURIComponent(S.token || '')}`)}">📸 Login with Instagram</a>
+    <p class="small mute" style="text-align:center;margin:0 0 12px">— or add it manually —</p>
+    <form id="igf"><div class="row"><input class="grow" name="username" placeholder="@yourbusiness (Instagram username)" value="${esc(c?.username && c.provider === 'manual' ? c.username : '')}" required><button class="btn">Connect</button></div>
+    <p class="small mute" style="margin-top:8px">Login with Instagram se profile automatic sync hota hai. Manual connect sirf username store karta hai (public profile info best-effort fetch hoti hai) — dono mein reels, captions aur hashtags sab features milte hain.</p></form></div>
+    <div class="panel"><h2>Kya milega connect karne ke baad</h2>
+    <p class="small">• Reels page par har script ke saath <b>direct Instagram caption + hashtags copy</b> button<br>• Audience tab mein Instagram followers apne aap track (<b>${esc(B.name)}</b> ke liye)<br>• Growth plan aapke handle ke public stats ke hisaab se<br>• Booking page ka link Instagram bio mein daalne ke liye ready</p></div>`;
+  },
+
   async leads() {
     const rows = await bapi('/leads'), B = b();
     $('#view').innerHTML = `<div class="head"><div><h1>${esc(T().vocab.leads)}</h1><p>Capture, score and follow up. AI writes the WhatsApp reply.</p></div></div>    <form class="panel" id="leadf"><div class="row"><input class="grow" name="name" placeholder="Name"><input class="grow" name="phone" placeholder="Phone"><input class="grow" name="email" placeholder="Email"><input class="grow" name="source" placeholder="${esc(T().ph.source)}"></div><div class="row" style="margin-top:10px"><input class="grow" name="notes" placeholder="${esc(T().ph.notes)}"><button class="btn">Add ${esc(T().vocab.lead)}</button></div></form>
@@ -298,7 +316,9 @@ const acts = {
   idea(el, e) { e.preventDefault(); S.tab = 'marketing'; render(); setTimeout(() => { const f = $('#genf'); if (f) { f.idea.value = el.dataset.idea; toast('Idea added. Press Generate videos.'); } }, 400); },
   async voice(el) { await busy(el, async () => { const r = await fetch(`/api/b/${S.bid}/content/${el.dataset.id}/voice`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error((await r.json()).error); const u = URL.createObjectURL(await r.blob()); $('#aud' + el.dataset.id).innerHTML = `<audio controls autoplay src="${u}" style="width:100%;margin-top:8px"></audio><a class="small" download="voiceover.mp3" href="${u}">Download mp3</a>`; }); },
   async image(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/image`, { method: 'POST', body: {} }); views.marketing(); }); },
-  async video(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/video`, { method: 'POST' }); toast('Video is rendering. It appears here in 1-3 minutes.'); views.marketing(); }); },
+  async video(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/video`, { method: 'POST' }); toast('Video render shuru — scene images ban rahe hain, phir voiceover aur video compile hoga. 1-4 minute lag sakte hain.'); views.marketing(); }); },
+  async igrefresh(el) { await busy(el, async () => { await bapi('/instagram/refresh', { method: 'POST' }); toast('Instagram stats refreshed'); views.instagram(); }); },
+  async igdisconnect(el) { if (!confirm('Disconnect this Instagram account?')) return; await busy(el, async () => { await bapi('/instagram', { method: 'DELETE' }); toast('Instagram disconnected'); views.instagram(); }); },
   async paylink(el) { await busy(el, async () => { await bapi(`/orders/${el.dataset.id}/paylink`, { method: 'POST' }); toast('Payment link ready'); views.orders(); }); },
   async paid(el) { await busy(el, async () => { await bapi(`/orders/${el.dataset.id}`, { method: 'PATCH', body: { payment_status: 'paid' } }); views.orders(); }); },
   async plan(el) { await busy(el, async () => { await bapi('/audience/plan', { method: 'POST' }); views.audience(); }); },
@@ -346,7 +366,9 @@ document.addEventListener('change', async e => {
   else if (t.dataset.appt) busy(null, async () => { await bapi(`/appointments/${t.dataset.appt}`, { method: 'PATCH', body: { status: t.value } }); if (S.tab === 'bookings') views.bookings(); });
 });
 document.addEventListener('submit', async e => {
-  e.preventDefault(); const f = e.target, btn = f.querySelector('button:not([type=button])'), id = f.id;
+  e.preventDefault(); const f = e.target, id = f.id;
+  if (id === 'igf') { await busy(f.querySelector('button'), async () => { await bapi('/instagram', { method: 'POST', body: { username: f.username.value } }); toast('Instagram connected'); views.instagram(); }); return; }
+  const btn = f.querySelector('button:not([type=button])');
   await busy(btn, async () => {
     if (id === 'authf') { const r = await api('/auth/' + (S.mode === 'register' ? 'register' : 'login'), { method: 'POST', body: fd(f) }); S.token = r.token; localStorage.setItem('upness_t', r.token); S.user = r.user; S.list = await api('/businesses'); S.bid = S.list[0]?.id || null; S.mode = 'login'; render(); }
     else if (id === 'obf') { if (!S.ob.type) throw new Error('Pick a business type'); btn.textContent = 'AI is analyzing your business...'; const B = await api('/businesses', { method: 'POST', body: { ...fd(f), type: S.ob.type } }); S.list.push(B); S.bid = B.id; S.tab = 'overview'; S.mode = 'login'; render(); }

@@ -239,24 +239,61 @@ app.get('/api/b/:bid/content/:id/voice', auth, biz, limit('voice', 30, 3600e3), 
 app.post('/api/b/:bid/content/:id/image', auth, biz, limit('img', 40, 3600e3), h(async (req, res) => {
   const c = await getContent(req), s = c.script || {}, sc = Number.isInteger(+req.body?.scene) ? (s.scenes || [])[+req.body.scene] : null;
   const prompt = `Vertical social media photo for ${req.biz.name} (${TYPES[req.biz.type]?.label || req.biz.type}${req.biz.city ? ', ' + req.biz.city : ''}). ${sc ? sc.visual : (s.hook || c.title)}. Bright, natural, professional, realistic, no text or logos.`;
-  const url = await int.image(prompt);
+  const img = await int.image(prompt);
+  const url = await int.saveMedia(req.biz.id, c.id, 'image', sc ? +req.body.scene : null, img.mime, img.buf);
   const media = c.media || {}; media.images = [...(media.images || []), { url, scene: sc ? +req.body.scene : null }].slice(-8);
   res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
 }));
 app.post('/api/b/:bid/content/:id/video', auth, biz, limit('vid', 10, 3600e3), h(async (req, res) => {
   const c = await getContent(req), s = c.script || {};
   const prompt = `${c.title}. ${(s.scenes || []).map(x => x.visual).join('. ')}. Vertical short video for ${req.biz.name}, cinematic, smooth camera, no text.`;
-  const job = await int.videoSubmit(prompt);
+  const voiceText = [s.hook, ...(s.scenes || []).map(x => x.voiceover), s.cta].filter(Boolean).join('. ');
+  const job = await int.videoSubmit(prompt, s.scenes || [], voiceText, { duration: s.duration_sec || 24 });
   const media = c.media || {}; media.video = { state: 'processing', ...job, at: Date.now() };
   res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
 }));
 app.get('/api/b/:bid/content/:id/video/status', auth, biz, h(async (req, res) => {
   const c = await getContent(req), v = c.media?.video;
   if (!v || v.state !== 'processing') return res.json(c);
+  // GPT compose mode: render in-process on first poll (keeps the request fast, poll interval drives progress).
+  if (v.mode === 'gpt' && !v.rendered) {
+    // claim the job: only one poll renders, later polls while it is running just return "processing"
+    const claim = await q(`update content set media = jsonb_set(media::jsonb, '{video,rendered}', 'true'::jsonb)
+      where id=$1 and business_id=$2 and (media->'video'->>'rendered')::text is distinct from 'true' returning id`,
+      [c.id, req.biz.id]);
+    if (!claim.rows.length) return res.json(c); // someone else is already rendering
+    let media = { ...c.media, video: { ...v, rendered: true } };
+    try {
+      const imgs = [];
+      for (const [i, sc] of (v.scenes || []).entries()) {
+        const p = `Vertical cinematic still for scene ${i + 1} of a social media reel for ${req.biz.name} (${TYPES[req.biz.type]?.label || req.biz.type}${req.biz.city ? ', ' + req.biz.city : ''}). ${sc.visual || sc}. ${v.style || ''} No text, no logos, no watermark.`;
+        const img = await int.image(p);
+        imgs.push(img);
+        const iurl = await int.saveMedia(req.biz.id, c.id, 'image', i, img.mime, img.buf);
+        media.images = [...(media.images || []), { url: iurl, scene: i }].slice(-8);
+      }
+      let voiceBuf = null;
+      if (v.voiceText) { try { voiceBuf = await int.voice(v.voiceText); } catch (e) { console.error('render voice:', e.message); } }
+      const out = await int.composeVideo({ images: imgs, per: v.per || 4, voiceBuf });
+      const url = await int.saveMedia(req.biz.id, c.id, 'video', null, out.mime, out.buf);
+      media.video = { state: 'ready', url, mode: 'gpt', at: Date.now(), rendered: true };
+    } catch (e) {
+      console.error('gpt video render:', e.message);
+      media.video = { state: 'failed', error: String(e.message).slice(0, 200), at: Date.now(), rendered: true };
+    }
+    return res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
+  }
   const r = await int.videoPoll(v);
   if (r.state === 'processing') return res.json(c);
-  const media = { ...c.media, video: r.state === 'ready' ? { state: 'ready', url: r.url } : { state: 'failed', error: r.error } };
+  const media = { ...c.media, video: r.state === 'ready' ? { state: 'ready', url: r.url, mode: v.mode } : { state: 'failed', error: r.error } };
   res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
+}));
+// stored media (AI images, rendered videos)
+app.get('/m/:token', h(async (req, res) => {
+  const f = await int.getMedia(String(req.params.token || '').slice(0, 64));
+  if (!f) throw httpErr(404, 'Not found');
+  res.set('Content-Type', f.mime).set('Content-Length', String(f.size)).set('Cache-Control', 'public, max-age=31536000, immutable');
+  res.send(f.data);
 }));
 
 // ---------- orders & payments ----------
@@ -459,6 +496,27 @@ app.post('/api/whatsapp/webhook', async (req, res) => {
   } catch (e) { console.error('wa webhook', e.message); }
   res.sendStatus(200);
 });
+
+// ---------- Instagram (business owner connects their account) ----------
+const ig = require('./lib/instagram');
+app.get('/api/b/instagram/callback', (req, res) => ig.oauthCallback(req, res)); // must be above /api/b/:bid routes
+app.get('/api/b/:bid/instagram', auth, biz, h(async (req, res) => res.json({ connection: await ig.connection(req.biz.id) })));
+app.post('/api/b/:bid/instagram', auth, biz, limit('igs', 30, 3600e3), h(async (req, res) =>
+  res.json({ connection: await ig.saveManual(req.biz.id, req.body?.username) })));
+app.post('/api/b/:bid/instagram/refresh', auth, biz, limit('igs', 30, 3600e3), h(async (req, res) => {
+  const c = await ig.connection(req.biz.id);
+  if (!c?.username) throw httpErr(400, 'No Instagram account connected yet');
+  const prof = await ig.publicProfile(c.username);
+  if (prof.username) await q('update instagram_connections set full_name=coalesce($2,full_name), profile_pic=coalesce($3,profile_pic), media_count=coalesce($4,media_count), followers=coalesce($5,followers), last_check=now(), last_check_note=\'Refreshed\' where business_id=$1',
+    [req.biz.id, prof.full_name || null, prof.profile_pic || null, prof.media_count || null, prof.followers || null]);
+  return res.json({ connection: await ig.connection(req.biz.id) });
+}));
+app.get('/api/b/:bid/instagram/connect', (req, res, next) => {
+  // plain link navigation: accept the dashboard token from the query string too
+  if (!req.headers.authorization && req.query.token) req.headers.authorization = 'Bearer ' + String(req.query.token).slice(0, 200);
+  next();
+}, auth, biz, (req, res) => ig.oauthStart(req, res, req.biz.id));
+app.delete('/api/b/:bid/instagram', auth, biz, h(async (req, res) => res.json(await ig.disconnect(req.biz.id))));
 
 // ---------- audience ----------
 app.get('/api/b/:bid/audience', auth, biz, h(async (req, res) => {

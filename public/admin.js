@@ -10,10 +10,11 @@ const AGENTS = {
   growth: ['Growth agent', '7-day follower and review plans']
 };
 const KEYS = [
-  ['AI providers', [['openrouter_api_key', 'OpenRouter API key', 'openrouter', 'Routes every section to any model'], ['gemini_api_key', 'Google Gemini API key', 'gemini', 'Research with Google Search grounding'], ['anthropic_api_key', 'Anthropic API key (optional fallback)', 'anthropic', '']]],
-  ['Media and voice', [['fal_api_key', 'fal.ai API key', 'fal', 'AI images and video clips'], ['elevenlabs_api_key', 'ElevenLabs API key', 'elevenlabs', 'Voiceovers']]],
+  ['AI providers', [['openrouter_api_key', 'OpenRouter API key', 'openrouter', 'Routes every section to any model'], ['gemini_api_key', 'Google Gemini API key', 'gemini', 'Research with Google Search grounding'], ['anthropic_api_key', 'Anthropic API key (optional fallback)', 'anthropic', ''], ['openai_api_key', 'OpenAI API key (GPT images + video scenes)', 'openai', 'AI cover images and GPT-powered video rendering']]],
+  ['Media and voice', [['fal_api_key', 'fal.ai API key (optional fallback)', 'fal', 'AI images and video clips (used when OpenAI fails or is not set)'], ['elevenlabs_api_key', 'ElevenLabs API key', 'elevenlabs', 'Voiceovers']]],
   ['Search and payments', [['serper_api_key', 'Serper (Google search) key, optional', 'serper', ''], ['razorpay_key_id', 'Razorpay key id', null, ''], ['razorpay_key_secret', 'Razorpay key secret', 'razorpay', 'Payment links settle to this Razorpay account']]],
-  ['Google sign-in (OAuth 2.0)', [['google_client_id', 'Google OAuth client ID', null, ''], ['google_client_secret', 'Google OAuth client secret', 'google', '']]]
+  ['Google sign-in (OAuth 2.0)', [['google_client_id', 'Google OAuth client ID', null, ''], ['google_client_secret', 'Google OAuth client secret', 'google', '']]],
+  ['Instagram login (optional)', [['instagram_client_id', 'Instagram app client ID', null, 'For "Login with Instagram" on the user Instagram tab'], ['instagram_client_secret', 'Instagram app client secret', 'instagram', 'Without this, users can still connect manually with @username']]]
 ];
 
 async function api(path, o = {}) {
@@ -130,8 +131,19 @@ const V = {
       <div class="row"><div><label>Provider</label><select name="${k}_provider" data-prov="${k}">${['openrouter', 'gemini', 'anthropic'].map(p => `<option ${p === r.provider ? 'selected' : ''} value="${p}">${p}</option>`).join('')}</select></div>
       <div class="grow"><label>Model</label><input name="${k}_model" list="dl-${r.provider}" value="${esc(r.model)}" autocomplete="off"></div>
       <label class="toggle" style="margin-top:22px"><input type="checkbox" name="${k}_grounding" ${r.grounding ? 'checked' : ''}> Google Search grounding (Gemini)</label></div><div class="res" id="res-${k}"></div></div>`; }).join('')}
-    <div class="panel"><h2>Media and voice</h2><div class="grid g2"><div><label>fal.ai image model</label><input name="image_model" value="${esc(m.image_model)}"></div><div><label>Image size (blank to skip)</label><input name="image_size" value="${esc(m.image_size)}"></div><div><label>fal.ai video model</label><input name="video_model" value="${esc(m.video_model)}"></div><div></div><div><label>ElevenLabs voice id</label><input name="elevenlabs_voice" value="${esc(m.elevenlabs_voice)}"></div><div><label>ElevenLabs model</label><input name="elevenlabs_model" value="${esc(m.elevenlabs_model)}"></div></div>
-    <p class="small mute">Model ids are from fal.ai (for example fal-ai/flux/schnell). Check each model's page for its price.</p></div>
+    <div class="panel"><h2>Media and voice</h2>
+    <div class="grid g2">
+    <div><label>Image provider</label><select name="image_provider">${[['openai', 'OpenAI GPT Image (recommended)'], ['fal', 'fal.ai (OpenAI fallback)']].map(([v, l]) => `<option value="${v}" ${m.image_provider === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div><label>OpenAI image model</label><input name="image_model" value="${esc(m.image_model)}" placeholder="gpt-image-2.5-sunburst"></div>
+    <div><label>OpenAI image size</label><input name="image_size" value="${esc(m.image_size)}" placeholder="1024x1536 (portrait for Reels)"></div>
+    <div><label>Video mode</label><select name="video_mode">${[['gpt', 'GPT scenes + voiceover → MP4 (Sora API shut down Sep 2026)'], ['fal', 'fal.ai text-to-video']].map(([v, l]) => `<option value="${v}" ${m.video_mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div><label>Video style prompt (GPT mode)</label><input name="openai_video_style" value="${esc(m.openai_video_style || '')}" placeholder="cinematic, bright, natural, realistic"></div>
+    <div><label>fal.ai image model (fallback)</label><input name="fal_image_model" value="${esc(m.fal_image_model || 'fal-ai/flux/schnell')}" placeholder="fal-ai/flux/schnell"></div>
+    <div><label>fal.ai image size</label><input name="fal_image_size" value="${esc(m.fal_image_size || '')}" placeholder="portrait_16_9"></div>
+    <div><label>fal.ai video model (fal mode)</label><input name="video_model" value="${esc(m.video_model)}" placeholder="fal-ai/veo3/fast"></div>
+    <div><label>ElevenLabs voice id</label><input name="elevenlabs_voice" value="${esc(m.elevenlabs_voice)}"></div>
+    <div><label>ElevenLabs model</label><input name="elevenlabs_model" value="${esc(m.elevenlabs_model)}"></div></div>
+    <p class="small mute">Images: OpenAI GPT Image first; agar wo fail ho ya key na ho to fal.ai automatically try hota hai (ya ulta, upar wale selector se). Video: GPT mode har scene ka image banata hai + ElevenLabs voiceover, ffmpeg se vertical MP4 compose karta hai. fal mode purana text-to-video queue use karta hai (fal key chahiye). Note: OpenAI ka Sora/Videos API 24 Sep 2026 ko band ho chuka hai, isliye GPT mode default hai.</p></div>
     <button class="btn">Save AI settings</button></form>`;
   },
 
@@ -277,7 +289,7 @@ document.addEventListener('submit', async e => {
     else if (id === 'lf') { A.lf = { view: f.view.value, level: f.level?.value || '', type: f.type?.value || '', user: f.user?.value || '', q: f.q?.value || '' }; V.logs(); }
     else if (id === 'aif') {
       const routes = {}; for (const k of Object.keys(AGENTS)) routes[k] = routeFrom(f, k);
-      const media = {}; for (const k of ['image_model', 'image_size', 'video_model', 'elevenlabs_voice', 'elevenlabs_model']) media[k] = f[k].value;
+      const media = {}; for (const k of ['image_provider', 'image_model', 'image_size', 'fal_image_model', 'fal_image_size', 'video_mode', 'video_model', 'openai_video_style', 'elevenlabs_voice', 'elevenlabs_model']) media[k] = f[k].value;
       await api('/admin/settings', { method: 'PUT', body: { config: { routes, media } } }); toast('AI settings saved');
     }
     else if (id === 'kf') { await api('/admin/settings', { method: 'PUT', body: { secrets: collectKeys(f) } }); toast('Credentials saved'); V.keys(); }

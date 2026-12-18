@@ -103,6 +103,27 @@ create table if not exists whatsapp_messages(
   error text, ms int, created_at timestamptz default now());
 create index if not exists ix_wa_msg_biz on whatsapp_messages(business_id, created_at desc);
 
+-- ---------- Instagram (business owner connects a professional account) ----------
+create table if not exists instagram_connections(
+  business_id int primary key references businesses(id) on delete cascade,
+  provider text default 'manual',              -- 'oauth' (Instagram login) | 'manual'
+  ig_user_id text, username text, account_type text, full_name text,
+  profile_pic text, media_count int, followers int,
+  token text, token_type text, token_expires_at timestamptz,
+  status text default 'connected', last_check timestamptz, last_check_note text,
+  created_at timestamptz default now(), updated_at timestamptz default now());
+
+-- ---------- media files (AI images / rendered videos stored in DB, served via /m/:token) ----------
+create table if not exists media_files(
+  id bigserial primary key,
+  token text unique not null,
+  business_id int not null references businesses(id) on delete cascade,
+  content_id int references content(id) on delete cascade,
+  kind text,                                   -- 'image' | 'video'
+  scene int, mime text, size int, data bytea,
+  created_at timestamptz default now());
+create index if not exists ix_media_biz on media_files(business_id, id desc);
+
 -- ---------- plans + billing (admin) ----------
 create table if not exists plans(
   id serial primary key, name text unique not null, setup_charge numeric(12,2) default 0,
