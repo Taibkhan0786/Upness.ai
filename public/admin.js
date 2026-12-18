@@ -61,15 +61,17 @@ const sel = (name, opts, cur, attrs = '') => `<select name="${name}" ${attrs}>${
 
 const V = {
   async dash() {
+    setTimeout(loadTest, 50);
     const [s, runs] = await Promise.all([api('/admin/stats'), api('/admin/runs')]);
     const t = s.totals, max = Math.max(1, ...s.signups.map(x => x.n));
     $('#view').innerHTML = head('Dashboard', 'Live overview of the whole platform', '<button class="btn ghost sm" data-tab="dash">Refresh</button>') + `
+    <div class="panel"><div class="row"><div class="grow"><h2>Live self-test</h2><p class="small mute" style="margin:2px 0 0">Tests this running site end to end: database, pages, login, AI keys, your business flow, media and admin APIs. Uses a temporary test user that is deleted afterwards.</p></div><button class="btn sm ghost" data-act="selftest" data-deep="0">Quick test</button><button class="btn sm" data-act="selftest" data-deep="1">Full test (image + voice)</button></div><div id="stres"></div></div>
     <div class="grid g4" style="margin-bottom:16px">${kpi(t.users, 'users (' + t.users_7d + ' new this week)')}${kpi(t.active_24h, 'active in 24h')}${kpi(t.businesses, 'businesses')}${kpi(t.autopilot_on, 'on autopilot')}${kpi(t.leads, 'leads')}${kpi(t.orders, 'orders')}${kpi(inr(t.paid_gmv), 'paid order value')}${kpi(t.content, 'videos written')}${kpi(t.runs_24h + (t.runs_bad_24h ? ` <small style="color:var(--rose)">${t.runs_bad_24h} partial</small>` : ''), 'autopilot runs 24h')}${kpi(`<span style="color:${t.errors_24h ? 'var(--rose)' : 'inherit'}">${t.errors_24h}</span>`, 'server errors 24h')}${kpi(t.events_24h, 'actions logged 24h')}${kpi(t.suspended, 'suspended users')}</div>
     <div class="panel"><h2>Sign-ups, last 14 days</h2><div class="bars" style="margin-top:22px">${s.signups.map(x => `<div style="height:${x.n / max * 100}%"><span>${x.n || ''}</span></div>`).join('')}</div><div class="lbl">${s.signups.map(x => `<span>${esc(x.day.slice(0, 6))}</span>`).join('')}</div></div>
     <div class="grid g2"><div class="panel"><h2>AI usage, last 7 days</h2>${tbl(['Provider', 'Section', 'Calls', 'Failed', 'Tokens in/out', 'Avg ms'], s.usage.map(u => `<tr><td>${esc(u.provider)}</td><td>${esc(u.section)}</td><td>${u.calls}</td><td>${u.calls - u.ok ? `<span class="pill bad">${u.calls - u.ok}</span>` : 0}</td><td>${u.tin}/${u.tout}</td><td>${u.avg_ms}</td></tr>`), 'No AI calls yet')}</div>
     <div class="panel"><h2>System</h2><div class="kv"><div><span class="mute small">Uptime</span><br><b>${up(s.system.uptime_s)}</b></div><div><span class="mute small">Memory</span><br><b>${s.system.rss_mb} MB</b></div><div><span class="mute small">Database size</span><br><b>${mb(s.db_size)}</b></div><div><span class="mute small">Node</span><br><b>${esc(s.system.node)}</b></div></div>
     <h3 style="margin-top:14px">Table rows</h3>${s.tables.map(x => `<span class="pill" style="margin:2px">${esc(x.name)} ${x.rows}</span>`).join('')}</div></div>
-    ${s.recent_errors.length ? `<div class="panel"><h2>Recent server errors</h2>${tbl(['When', 'Request', 'Status'], s.recent_errors.map(e => `<tr><td>${dt(e.created_at)}</td><td class="mono">${esc(e.method)} ${esc(e.path)}</td><td><span class="pill bad">${e.status}</span></td></tr>`))}</div>` : ''}
+    ${'' /* self-test result loaded below */}${s.recent_errors.length ? `<div class="panel"><h2>Recent server errors</h2>${tbl(['When', 'Request', 'Status'], s.recent_errors.map(e => `<tr><td>${dt(e.created_at)}</td><td class="mono">${esc(e.method)} ${esc(e.path)}</td><td><span class="pill bad">${e.status}</span></td></tr>`))}</div>` : ''}
     <div class="panel"><h2>Latest autopilot runs</h2>${tbl(['Business', 'When', 'Status', 'Steps'], runs.slice(0, 12).map(r => `<tr><td>${esc(r.business)}</td><td>${ago(r.started_at)}</td><td><span class="pill ${r.status === 'done' ? 'ok' : 'warn'}">${r.status}</span></td><td class="small">${(r.steps || []).map(x => `<span class="pill ${x.ok ? 'ok' : 'bad'}" title="${esc(x.note)}">${esc(x.name)}</span>`).join(' ')}</td></tr>`), 'No runs yet')}</div>`;
   },
 
@@ -152,7 +154,21 @@ const V = {
 };
 
 // ---------- events ----------
+let stTimer = null;
+function renderTest(d) {
+  const box = $('#stres'); if (!box) return;
+  if (!d || !d.checks || !d.checks.length) { box.innerHTML = '<p class="small mute">No test has been run yet.</p>'; return; }
+  const s = d.summary || { total: d.checks.length, passed: d.checks.filter(c => c.ok && !c.skip).length, skipped: d.checks.filter(c => c.skip).length, failed: d.checks.filter(c => !c.ok).length };
+  box.innerHTML = `<div class="row" style="margin:10px 0"><span class="pill ${s.failed ? 'bad' : 'ok'}">${s.failed ? s.failed + ' failed' : 'all good'}</span><span class="pill ok">${s.passed} passed</span><span class="pill">${s.skipped} skipped</span>${d.running ? '<span class="pill warn">running...</span>' : ''}<span class="mute small">${d.finished ? 'finished ' + ago(d.finished) : ''}${d.saved ? ' (last saved run)' : ''}</span></div>` +
+    tbl(['Group', 'Check', 'Result', 'ms', 'Detail'], d.checks.map(c => `<tr><td class="small">${esc(c.group)}</td><td>${esc(c.name)}</td><td><span class="pill ${!c.ok ? 'bad' : c.skip ? '' : 'ok'}">${!c.ok ? 'FAIL' : c.skip ? 'skip' : 'ok'}</span></td><td>${c.ms ?? ''}</td><td class="small mono">${esc(c.detail)}</td></tr>`));
+}
+async function loadTest() {
+  clearTimeout(stTimer);
+  if (A.tab !== 'dash' || !$('#stres')) return;
+  try { const d = await api('/admin/selftest'); renderTest(d); if (d.running) stTimer = setTimeout(loadTest, 3000); } catch { }
+}
 const act = {
+  async selftest(el) { await busy(el, async () => { await api('/admin/selftest', { method: 'POST', body: { deep: el.dataset.deep === '1' } }); toast('Self-test started'); loadTest(); }); },
   logout() { localStorage.removeItem('upness_t'); A.token = null; A.me = null; render(); },
   copy(el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied')); },
   async user(el) {

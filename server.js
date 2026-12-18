@@ -356,5 +356,8 @@ async function bootstrapAdmin() {
 const port = process.env.PORT || 3000;
 migrate().then(bootstrapAdmin).then(() => {
   startScheduler();
-  app.listen(port, () => console.log('Upness.ai running on :' + port));
+  app.listen(port, () => {
+    console.log('Upness.ai running on :' + port);
+    if (process.env.SELFTEST_ON_BOOT === '1') setTimeout(() => require('./lib/selftest').run({ deep: process.env.SELFTEST_DEEP === '1' }), 8000);
+  });
 }).catch(e => { console.error('Startup failed:', e.message); process.exit(1); });

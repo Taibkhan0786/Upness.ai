@@ -7,6 +7,7 @@ const llm = require('../lib/llm');
 const int = require('../lib/integrations');
 const { runAutopilot } = require('../lib/autopilot');
 const { httpErr, h, invalidateUser } = require('../lib/auth');
+const selftest = require('../lib/selftest');
 
 const r = express.Router();
 const intp = (v, d, max = 1e6) => Math.min(max, Math.max(0, parseInt(v) || d));
@@ -41,6 +42,10 @@ r.get('/stats', h(async (req, res) => {
     system: { uptime_s: Math.round(process.uptime()), node: process.version, rss_mb: Math.round(process.memoryUsage().rss / 1048576), load: os.loadavg()[0], env: process.env.NODE_ENV || 'dev' }
   });
 }));
+
+// ---------- live self-test ----------
+r.post('/selftest', h(async (req, res) => res.json(selftest.run({ deep: !!req.body?.deep }))));
+r.get('/selftest', h(async (req, res) => res.json(await selftest.last())));
 
 // ---------- users ----------
 r.get('/users', h(async (req, res) => {
