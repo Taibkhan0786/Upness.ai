@@ -2,7 +2,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { cfg: {}, sys: {}, token: localStorage.getItem('upness_t'), user: null, list: [], types: {}, bid: +localStorage.getItem('upness_b') || null, tab: 'overview', mode: 'login', ob: { type: null } };
 const b = () => S.list.find(x => x.id === S.bid);
-const TABS = [['overview', '🏠', 'Overview'], ['leads', '🎯', 'Leads'], ['research', '🔎', 'Research'], ['marketing', '🎬', 'Marketing'], ['orders', '🧾', 'Orders'], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']];
+const T = () => THEMES[(S.mode === 'new' || !b()) ? S.ob.type : b().type] || THEMES.other;
+const tabs = () => { const t = T(); return [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['orders', t.icons.orders, t.vocab.orders], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']]; };
 
 async function api(path, o = {}) {
   const r = await fetch('/api' + path, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined });
@@ -40,13 +41,14 @@ async function boot() {
 function render() {
   const root = $('#root');
   const bn = S.cfg.announcement ? `<div class="banner">${esc(S.cfg.announcement)}</div>` : '';
-  if (!S.user) return root.innerHTML = bn + authView();
-  if (!S.list.length || S.mode === 'new') return root.innerHTML = bn + onboardView();
+  if (!S.user) { applyTheme('other'); return root.innerHTML = bn + authView(); }
+  if (!S.list.length || S.mode === 'new') { applyTheme(S.ob.type || 'other'); return root.innerHTML = bn + onboardView(); }
+  applyTheme(b().type);
   localStorage.setItem('upness_b', S.bid);
   root.innerHTML = bn + `<div class="app"><aside class="rail"><div class="logo">upness<b>.ai</b></div>
     <select id="bsel">${S.list.map(x => `<option value="${x.id}" ${x.id === S.bid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-    <nav class="nav">${TABS.map(([k, i, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>
-    <div class="foot">${S.user.role === 'admin' ? '<a href="/admin" style="color:#9fb0c8;padding:6px 12px;text-decoration:none">Admin panel</a>' : ''}<button data-act="newbiz">+ Add another business</button><button data-act="logout">Log out (${esc(S.user.email)})</button></div></aside>
+    <nav class="nav">${tabs().map(([k, i, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav>
+    <div class="foot">${S.user.role === 'admin' ? '<a href="/admin" style="color:var(--railtext);padding:6px 12px;text-decoration:none">Admin panel</a>' : ''}<button data-act="newbiz">+ Add another business</button><button data-act="logout">Log out (${esc(S.user.email)})</button></div></aside>
     <main><div class="mobtop"><select id="bsel2" style="flex:1">${S.list.map(x => `<option value="${x.id}" ${x.id === S.bid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select><button class="btn ghost sm" data-act="newbiz">+ New</button>${S.user.role === 'admin' ? '<a class="btn ghost sm" href="/admin" style="text-decoration:none">Admin</a>' : ''}<button class="btn ghost sm" data-act="logout">Log out</button></div><div id="view"><p class="empty">Loading...</p></div></main></div>`;
   views[S.tab]();
 }
@@ -83,9 +85,10 @@ function onboardView() {
 const views = {
   async overview() {
     const o = await bapi('/overview'), B = b(), p = B.ai_profile || {};
-    $('#view').innerHTML = `<div class="head"><div><h1>${esc(B.name)}</h1><p>${esc(S.types[B.type]?.label || B.type)}${B.city ? ' · ' + esc(B.city) : ''}</p></div></div>
+    $('#view').innerHTML = `<div class="head"><div class="hero-os"><span class="em">${T().emoji}</span><div><h1>${esc(B.name)}</h1><p>${esc(T().greet)} · ${esc(S.types[B.type]?.label || B.type)}${B.city ? ' · ' + esc(B.city) : ''}</p></div></div></div>
     <div class="pulse"><h2>Autopilot is ${B.autopilot?.enabled ? 'on' : 'off'}</h2><p>${B.autopilot?.enabled ? `Runs every day around ${B.autopilot.hour}:00 IST.` : 'Turn it on and Upness researches, writes video scripts, scores leads and creates payment links every day.'}${o.lastRun ? ` Last run ${ago(o.lastRun.started_at)}.` : ''}</p><button class="btn" data-tab="autopilot">Open autopilot</button></div>
-    <div class="grid g4" style="margin-bottom:16px"><div class="stat"><b>${o.leads.fresh}</b><span>new leads (${o.leads.total} total)</span></div><div class="stat"><b>${o.orders.pending}</b><span>pending ${esc((S.types[B.type]?.orders || 'orders').toLowerCase())}</span></div><div class="stat"><b>${inr(o.orders.revenue)}</b><span>paid revenue</span></div><div class="stat"><b>${o.content.ready}</b><span>videos ready (${o.content.total} total)</span></div>
+    <div class="panel"><h2>Today for your ${esc(S.types[B.type]?.label?.toLowerCase() || 'business')}</h2><p class="small mute" style="margin:2px 0 12px">Your daily playbook. One tap and it opens ready to run.</p><div class="board">${T().playbook.map(p => `<div class="task"><b>${esc(p.t)}</b><button class="btn sm ghost" data-act="quick" data-tab="${p.tab}" data-idea="${esc(p.idea || '')}" data-topic="${esc(p.topic || '')}">Open</button></div>`).join('')}</div></div>
+    <div class="grid g4" style="margin-bottom:16px"><div class="stat"><b>${o.leads.fresh}</b><span>new ${esc(T().vocab.leads.toLowerCase())} (${o.leads.total} total)</span></div><div class="stat"><b>${o.orders.pending}</b><span>pending ${esc(T().vocab.orders.toLowerCase())}</span></div><div class="stat"><b>${inr(o.orders.revenue)}</b><span>paid revenue</span></div><div class="stat"><b>${o.content.ready}</b><span>videos ready (${o.content.total} total)</span></div>
     ${o.followers.map(f => `<div class="stat"><b>${Number(f.followers).toLocaleString('en-IN')}</b><span>${esc(f.platform)} followers</span></div>`).join('')}</div>
     <div class="panel"><h2>What Upness understood about your business</h2><p>${esc(p.summary)}</p>
     <div class="grid g2"><div><h3>Customers</h3>${list(p.audience)}</div><div><h3>Why people choose you</h3>${list(p.usp)}</div><div><h3>Content themes</h3>${list(p.content_pillars)}</div><div><h3>Best channels</h3>${list(p.channels)}</div></div></div>
@@ -95,8 +98,8 @@ const views = {
 
   async leads() {
     const rows = await bapi('/leads'), B = b();
-    $('#view').innerHTML = `<div class="head"><div><h1>Leads</h1><p>Capture, score and follow up. AI writes the WhatsApp reply.</p></div></div>
-    <form class="panel" id="leadf"><div class="row"><input class="grow" name="name" placeholder="Name"><input class="grow" name="phone" placeholder="Phone"><input class="grow" name="email" placeholder="Email"><input class="grow" name="source" placeholder="Source (Instagram, walk-in...)"></div><div class="row" style="margin-top:10px"><input class="grow" name="notes" placeholder="Notes: what do they need?"><button class="btn">Add lead</button></div></form>
+    $('#view').innerHTML = `<div class="head"><div><h1>${esc(T().vocab.leads)}</h1><p>Capture, score and follow up. AI writes the WhatsApp reply.</p></div></div>
+    <form class="panel" id="leadf"><div class="row"><input class="grow" name="name" placeholder="Name"><input class="grow" name="phone" placeholder="Phone"><input class="grow" name="email" placeholder="Email"><input class="grow" name="source" placeholder="${esc(T().ph.source)}"></div><div class="row" style="margin-top:10px"><input class="grow" name="notes" placeholder="${esc(T().ph.notes)}"><button class="btn">Add ${esc(T().vocab.lead)}</button></div></form>
     <div class="panel">${rows.length ? rows.map(l => { const wa = waLink(l.phone, l.followup || ''); return `<div class="item"><div class="row"><div class="grow"><b>${esc(l.name || l.phone || l.email)}</b> <span class="mute small">${esc([l.phone, l.email, l.source].filter(Boolean).join(' · '))} · ${ago(l.created_at)}</span></div>
       ${l.score != null ? `<span class="score" title="${esc(l.score_reason)}">${l.score}</span>` : ''}
       <select data-lead="${l.id}" style="width:auto">${['new', 'contacted', 'qualified', 'won', 'lost'].map(s => `<option ${l.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
@@ -118,8 +121,9 @@ const views = {
   async marketing() {
     const rows = await bapi('/content'), B = b();
     if (rows.some(c => c.media?.video?.state === 'processing')) pollVideos(rows);
-    $('#view').innerHTML = `<div class="head"><div><h1>Marketing</h1><p>Short-video scripts (Reels / Shorts) written for your business. Film on your phone, add the voiceover, post.</p></div></div>
+    $('#view').innerHTML = `<div class="head"><div><h1>${esc(T().vocab.marketing)}</h1><p>Short-video scripts (Reels / Shorts) written for your business. Film on your phone, add the voiceover, post.</p></div></div>
     <form class="panel row" id="genf"><input class="grow" name="idea" placeholder="Idea (optional) - leave empty and AI picks from research"><select name="count" style="width:auto"><option>1</option><option selected>3</option><option>5</option></select><button class="btn">Generate videos</button></form>
+    <div class="chips">${T().ideas.map(i => `<button type="button" class="btn sm ghost" data-act="chip" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</div>
     ${rows.length ? rows.map(c => { const s = c.script || {}; return `<div class="panel"><div class="row"><h3 class="grow">${esc(c.title)}</h3><span class="pill">${esc(c.platform || '')}</span><select data-content="${c.id}" style="width:auto">${['draft', 'ready', 'scheduled', 'posted'].map(x => `<option ${c.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
     <p><b>Hook:</b> ${esc(s.hook)}</p>${(s.scenes || []).map((x, i) => `<div class="scene"><div><b>Scene ${i + 1} - film</b>${esc(x.visual)}</div><div><b>Voiceover</b>${esc(x.voiceover)}<br><span class="mute small">On screen: ${esc(x.caption)}</span></div></div>`).join('')}
     <p><b>CTA:</b> ${esc(s.cta)}</p><p class="small mute">${esc((s.hashtags || []).join(' '))}</p><p class="small">${esc(s.post_caption)}</p>
@@ -127,9 +131,9 @@ const views = {
   },
 
   async orders() {
-    const rows = await bapi('/orders'), B = b(), lab = S.types[B.type]?.orders || 'Orders';
+    const rows = await bapi('/orders'), B = b(), lab = T().vocab.orders;
     $('#view').innerHTML = `<div class="head"><div><h1>${esc(lab)}</h1><p>Track every order or booking. Create a payment link and send it on WhatsApp.</p></div></div>
-    <form class="panel" id="ordf"><div class="row"><input class="grow" name="customer_name" placeholder="Customer name"><input class="grow" name="customer_phone" placeholder="Phone"><input class="grow" name="amount" type="number" min="0" step="1" placeholder="Amount (₹)"></div><div class="row" style="margin-top:10px"><input class="grow" name="items" placeholder="What did they book / order?"><button class="btn">Add</button></div></form>
+    <form class="panel" id="ordf"><div class="row"><input class="grow" name="customer_name" placeholder="Customer name"><input class="grow" name="customer_phone" placeholder="Phone"><input class="grow" name="amount" type="number" min="0" step="1" placeholder="${esc(T().ph.amount)}"></div><div class="row" style="margin-top:10px"><input class="grow" name="items" placeholder="${esc(T().ph.items)}"><button class="btn">Add</button></div></form>
     <div class="panel">${rows.length ? rows.map(o => { const msg = `Hi ${o.customer_name || ''}, your ${o.items || 'order'} at ${B.name} - ${inr(o.amount)}.${o.payment_link ? ' Pay here: ' + o.payment_link : ''}`, wa = waLink(o.customer_phone, msg);
       return `<div class="item"><div class="row"><div class="grow"><b>${esc(o.customer_name || 'Customer')}</b> <span class="mute small">${esc(o.items || '')} · ${ago(o.created_at)}</span></div><b>${inr(o.amount)}</b><span class="pill ${o.payment_status === 'paid' ? 'ok' : 'warn'}">${o.payment_status}</span>
       <select data-order="${o.id}" style="width:auto">${['pending', 'confirmed', 'completed', 'cancelled'].map(x => `<option ${o.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
@@ -188,6 +192,8 @@ function pollVideos(rows) {
   }, 7000);
 }
 const acts = {
+  quick(el, e) { e.preventDefault(); S.tab = el.dataset.tab; render(); setTimeout(() => { const v = el.dataset.idea || el.dataset.topic, f = el.dataset.idea ? $('#genf') : el.dataset.topic ? $('#resf') : null; if (f && v) { (f.idea || f.topic).value = v; toast('Filled in. Press the button to run.'); } }, 500); },
+  chip(el) { const f = $('#genf'); if (f) { f.idea.value = el.dataset.idea; f.idea.focus(); } },
   logout, toggleauth() { S.mode = S.mode === 'login' ? 'register' : 'login'; render(); },
   newbiz() { S.mode = 'new'; S.ob = { type: null }; render(); }, cancelnew() { S.mode = 'login'; render(); },
   copy(el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied')); },
