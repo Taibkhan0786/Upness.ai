@@ -1,9 +1,6 @@
 create table if not exists users(
-  id serial primary key, email text unique not null, password_hash text,
-  name text, role text default 'user', provider text default 'password',
-  google_id text, avatar text, active boolean default true,
-  last_login timestamptz, created_at timestamptz default now());
-create index if not exists ix_users_role on users(role);
+  id serial primary key, email text unique not null, password_hash text not null,
+  name text, created_at timestamptz default now());
 create table if not exists businesses(
   id serial primary key, user_id int not null references users(id) on delete cascade,
   type text not null, name text not null, slug text unique not null,
@@ -45,22 +42,39 @@ create table if not exists autopilot_runs(
   started_at timestamptz default now(), finished_at timestamptz);
 create index if not exists ix_runs_biz on autopilot_runs(business_id, started_at desc);
 
--- ---- admin & platform tables ----
+-- ===== v2: roles, Google login, admin panel, logs, agent =====
+alter table users alter column password_hash drop not null;
+alter table users add column if not exists role text default 'user';
+alter table users add column if not exists status text default 'active';
+alter table users add column if not exists google_id text;
+alter table users add column if not exists avatar text;
+alter table users add column if not exists last_login_at timestamptz;
+alter table users add column if not exists login_count int default 0;
+create unique index if not exists ux_users_google on users(google_id) where google_id is not null;
+
+alter table content add column if not exists assets jsonb default '[]'::jsonb;
+
+-- platform API keys / credentials (values AES-256-GCM encrypted), managed from /admin only
+create table if not exists credentials(
+  key text primary key, value text not null, updated_by int, updated_at timestamptz default now());
+-- non-secret platform config: site, homepage, seo, models
 create table if not exists site_settings(
-  key text primary key, value jsonb not null default '{}'::jsonb,
-  updated_at timestamptz default now());
+  key text primary key, value jsonb not null default '{}'::jsonb, updated_at timestamptz default now());
+
 create table if not exists activity_logs(
-  id serial primary key,
-  user_id int references users(id) on delete set null,
-  business_id int, actor text, action text,
-  details jsonb default '{}'::jsonb, ip text,
-  created_at timestamptz default now());
-create index if not exists ix_logs_time on activity_logs(created_at desc);
-create index if not exists ix_logs_user on activity_logs(user_id, created_at desc);
-create index if not exists ix_logs_action on activity_logs(action, created_at desc);
-create table if not exists api_usage(
-  id serial primary key, user_id int, business_id int,
-  section text, provider text, model text,
-  ok boolean default true, ms int default 0, error text,
-  created_at timestamptz default now());
-create index if not exists ix_usage_time on api_usage(created_at desc);
+  id bigserial primary key, user_id int, business_id int, actor text default 'user',
+  action text not null, detail jsonb default '{}'::jsonb, ip text, created_at timestamptz default now());
+create index if not exists ix_log_created on activity_logs(created_at desc);
+create index if not exists ix_log_user on activity_logs(user_id, created_at desc);
+create index if not exists ix_log_biz on activity_logs(business_id, created_at desc);
+create index if not exists ix_log_action on activity_logs(action, created_at desc);
+
+create table if not exists ai_usage(
+  id bigserial primary key, section text, provider text, model text, ok boolean default true,
+  ms int, tokens_in int, tokens_out int, error text, business_id int, created_at timestamptz default now());
+create index if not exists ix_ai_created on ai_usage(created_at desc);
+
+create table if not exists agent_messages(
+  id bigserial primary key, business_id int not null references businesses(id) on delete cascade,
+  role text not null, content text, meta jsonb default '{}'::jsonb, created_at timestamptz default now());
+create index if not exists ix_agent_biz on agent_messages(business_id, id desc);

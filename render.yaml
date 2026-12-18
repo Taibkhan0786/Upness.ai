@@ -13,14 +13,11 @@ services:
         sync: false
       - key: JWT_SECRET
         generateValue: true
-      - key: ENCRYPTION_KEY      # encrypts API keys stored in the admin panel
-        generateValue: true
       - key: CRON_SECRET
         generateValue: true
-      - key: ADMIN_EMAIL         # optional - forces this email to be admin
+      - key: PUBLIC_URL          # e.g. https://upness-ai.onrender.com
         sync: false
-      - key: ADMIN_PASSWORD      # optional - with ADMIN_EMAIL, auto-creates the admin account (6+ chars)
+      - key: ADMIN_EMAIL
         sync: false
-      # API keys are NOT configured here any more - they live encrypted in the
-      # DB and are managed only from the Admin Console (/admin/login -> AI & APIs).
-      # Legacy env keys are imported once on first boot, then env is ignored.
+      - key: ADMIN_PASSWORD
+        sync: false
