@@ -18,8 +18,8 @@ services:
       - key: PUBLIC_URL          # https://your-app.onrender.com (used for Google OAuth redirect)
         sync: false
       - key: ADMIN_EMAIL
-        sync: false
-      - key: ADMIN_PASSWORD      # first admin login; change it in the panel
+        value: khantahba@gmail.com
+      - key: ADMIN_PASSWORD      # enter it when Render asks during setup (never store it in this public repo)
         sync: false
       # All API keys (OpenRouter, Gemini, ElevenLabs, fal.ai, Razorpay, Google OAuth)
       # are entered in the Admin panel -> Credentials, not here.
