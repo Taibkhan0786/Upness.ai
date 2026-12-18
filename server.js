@@ -12,10 +12,13 @@ const SV = require('./lib/services');
 const landing = require('./lib/landing');
 const { SECRET, httpErr, h, sign, auth, requireAdmin, invalidateUser } = require('./lib/auth');
 const { runAutopilot, tick, startScheduler } = require('./lib/autopilot');
+const WA = require('./lib/wa/engine');
+const { runJobs } = require('./lib/wa/jobs');
+const WT = require('./lib/wa/transport');
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) console.warn('Set JWT_SECRET in production!');
 
@@ -34,7 +37,7 @@ app.use('/api', (req, res, next) => {
   res.on('finish', () => {
     if (req.method === 'GET' && res.statusCode < 400) return;
     const p = req.originalUrl.split('?')[0], st = res.statusCode;
-    const type = p.startsWith('/api/auth') ? 'auth' : p.startsWith('/api/admin') ? 'admin' : p.startsWith('/api/public') ? 'public' : p.startsWith('/api/cron') ? 'cron' : 'api';
+    const type = p.startsWith('/api/auth') ? 'auth' : p.startsWith('/api/admin') ? 'admin' : p.startsWith('/api/webhooks') ? 'webhook' : p.startsWith('/api/public') ? 'public' : p.startsWith('/api/cron') ? 'cron' : 'api';
     const meta = {};
     if (type === 'auth' && req.body?.email) meta.email = String(req.body.email).toLowerCase().slice(0, 120);
     if (req.logMeta) Object.assign(meta, req.logMeta);
@@ -262,17 +265,30 @@ app.get('/api/b/:bid/orders', auth, biz, h(async (req, res) =>
 app.post('/api/b/:bid/orders', auth, biz, h(async (req, res) => {
   const d = req.body || {}, amt = Number(d.amount) || 0;
   if (amt < 0) throw httpErr(400, 'Amount cannot be negative');
-  const { rows } = await q('insert into orders(business_id,customer_name,customer_phone,items,amount) values($1,$2,$3,$4,$5) returning *',
-    [req.biz.id, d.customer_name || null, d.customer_phone || null, d.items || null, amt]);
+  let when = null;
+  if (d.scheduled_at) { const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(d.scheduled_at)); if (!m) throw httpErr(400, 'Bad date/time'); when = WA.fromIST(m[1], m[2]); }
+  const phone = d.customer_phone ? WT.norm(d.customer_phone) : null;
+  const { rows } = await q('insert into orders(business_id,customer_name,customer_phone,items,amount,scheduled_at,status) values($1,$2,$3,$4,$5,$6,$7) returning *',
+    [req.biz.id, d.customer_name || null, phone, d.items || null, amt, when, when ? 'confirmed' : 'pending']);
+  if (d.notify && phone) WA.notifyStatus(req.biz, rows[0], 'pending').catch(e => console.error('notify', e.message));
   res.json(rows[0]);
 }));
 app.patch('/api/b/:bid/orders/:id', auth, biz, h(async (req, res) => {
   const d = req.body || {};
-  if (d.status && !['pending', 'confirmed', 'completed', 'cancelled'].includes(d.status)) throw httpErr(400, 'Bad status');
-  if (d.payment_status && !['unpaid', 'paid', 'refunded'].includes(d.payment_status)) throw httpErr(400, 'Bad payment status');
-  const { rows } = await q('update orders set status=coalesce($3,status), payment_status=coalesce($4,payment_status) where id=$1 and business_id=$2 returning *',
+  if (d.status && !['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled', 'no_show'].includes(d.status)) throw httpErr(400, 'Bad status');
+  if (d.payment_status && !['unpaid', 'partial', 'paid', 'refunded'].includes(d.payment_status)) throw httpErr(400, 'Bad payment status');
+  const prev = (await q('select * from orders where id=$1 and business_id=$2', [req.params.id, req.biz.id])).rows[0];
+  if (!prev) throw httpErr(404, 'Order not found');
+  const { rows } = await q(`update orders set status=coalesce($3,status), payment_status=coalesce($4,payment_status),
+      paid_amount=case when $4='paid' then amount else paid_amount end,
+      completed_at=case when $3='completed' and completed_at is null then now() else completed_at end where id=$1 and business_id=$2 returning *`,
     [req.params.id, req.biz.id, d.status || null, d.payment_status || null]);
-  if (!rows[0]) throw httpErr(404, 'Order not found'); res.json(rows[0]);
+  const o = rows[0];
+  if (d.status && d.status !== prev.status) {
+    if (d.status === 'completed') await q("update leads set status='won' where business_id=$1 and phone=$2", [req.biz.id, o.customer_phone]).catch(() => { });
+    WA.notifyStatus(req.biz, o, prev.status).catch(e => console.error('notify', e.message));
+  }
+  res.json(o);
 }));
 app.delete('/api/b/:bid/orders/:id', auth, biz, h(async (req, res) => { await q('delete from orders where id=$1 and business_id=$2', [req.params.id, req.biz.id]); res.json({ ok: true }); }));
 app.post('/api/b/:bid/orders/:id/paylink', auth, biz, h(async (req, res) => {
@@ -301,7 +317,7 @@ app.get('/api/b/:bid/autopilot', auth, biz, h(async (req, res) =>
 app.post('/api/b/:bid/autopilot/run', auth, biz, limit('ap', 10, 3600e3), h(async (req, res) => res.json(await runAutopilot(req.biz))));
 app.get('/api/cron/tick', h(async (req, res) => {
   if (!process.env.CRON_SECRET || req.query.key !== process.env.CRON_SECRET) throw httpErr(403, 'Forbidden');
-  res.json({ ran: await tick() });
+  res.json({ ran: await tick(), jobs: await runJobs() });
 }));
 
 // ---------- public lead capture ----------
@@ -325,6 +341,7 @@ app.get('/capture/:slug', h(async (req, res) => {
 }));
 
 // ---------- admin ----------
+require('./routes/wa')(app, { auth, biz, h, httpErr, limit });
 app.use('/api/admin', auth, requireAdmin, require('./routes/admin'));
 
 // ---------- pages ----------
@@ -354,7 +371,7 @@ async function bootstrapAdmin() {
 }
 
 const port = process.env.PORT || 3000;
-migrate().then(bootstrapAdmin).then(() => {
+migrate().then(bootstrapAdmin).then(() => require('./lib/legacy').importLegacy().catch(e => console.error('legacy import', e.message))).then(() => {
   startScheduler();
   app.listen(port, () => {
     console.log('Upness.ai running on :' + port);

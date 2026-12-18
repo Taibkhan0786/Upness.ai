@@ -64,3 +64,24 @@ create table if not exists usage_log(
   created_at timestamptz default now());
 create index if not exists ix_usage_time on usage_log(created_at desc);
 create index if not exists ix_usage_user on usage_log(user_id, created_at desc);
+
+-- WhatsApp workflow automation
+alter table businesses add column if not exists workflow jsonb default '{}'::jsonb;
+alter table orders add column if not exists scheduled_at timestamptz;
+alter table orders add column if not exists source text default 'manual';
+alter table orders add column if not exists notes text;
+alter table orders add column if not exists prescription text;
+alter table orders add column if not exists prescription_url text;
+alter table orders add column if not exists reminders jsonb default '{}'::jsonb;
+alter table orders add column if not exists paid_amount numeric(12,2) default 0;
+alter table orders add column if not exists completed_at timestamptz;
+create index if not exists ix_orders_sched on orders(scheduled_at) where scheduled_at is not null;
+create table if not exists wa_sessions(
+  phone text primary key, business_id int references businesses(id) on delete set null,
+  state jsonb default '{}'::jsonb, paused_until timestamptz, name text, updated_at timestamptz default now());
+create table if not exists wa_messages(
+  id bigserial primary key, business_id int not null references businesses(id) on delete cascade,
+  phone text not null, direction text not null, kind text default 'text', body text, wa_id text,
+  status text, meta jsonb default '{}'::jsonb, created_at timestamptz default now());
+create unique index if not exists ux_wa_msg on wa_messages(wa_id) where wa_id is not null;
+create index if not exists ix_wa_biz on wa_messages(business_id, phone, id desc);

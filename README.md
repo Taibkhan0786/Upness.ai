@@ -26,3 +26,10 @@ activity logs, businesses, per-section AI model routing (OpenRouter / Gemini / A
 ## Google sign-in
 Google Cloud Console -> Credentials -> OAuth client (Web). Add the redirect URI shown in Admin -> Credentials,
 then paste Client ID and Secret there.
+
+## WhatsApp automation
+Every business type runs the same engine with its own workflow (see lib/wa/workflows.js): clinic and salon
+appointments, restaurant orders and table bookings, retail orders, gym trials, site visits, demo classes, service jobs.
+Customer books on WhatsApp -> confirmation -> optional advance/fee payment link -> reminders -> visit completed by the owner
+-> prescription / notes + fee link -> follow-up. Admin -> Credentials: WhatsApp (Meta Cloud API) and Razorpay webhook secret.
+Webhooks: /api/webhooks/whatsapp and /api/webhooks/razorpay. Ping /api/cron/tick?key=CRON_SECRET every 5 minutes on free hosting.

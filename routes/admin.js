@@ -121,9 +121,10 @@ r.get('/usage', h(async (req, res) => res.json((await q(`select u.id,u.created_a
 
 // ---------- settings: credentials, model routing, features ----------
 const PROVIDERS = ['openrouter', 'gemini', 'anthropic'];
-const SECTIONS = ['analysis', 'research', 'content', 'leads', 'growth'];
+const SECTIONS = ['analysis', 'research', 'content', 'leads', 'growth', 'chat'];
 r.get('/settings', h(async (req, res) => res.json({
   secrets: await S.secretsStatus(), config: await S.config(),
+  base_url: (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, ''),
   google_redirect_uri: (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '') + '/api/auth/google/callback',
   admin_email: process.env.ADMIN_EMAIL || ''
 })));
@@ -150,6 +151,10 @@ r.put('/settings', h(async (req, res) => {
     patch.features = {};
     for (const k of ['signup_enabled', 'google_signup', 'maintenance']) if (config.features[k] !== undefined) patch.features[k] = !!config.features[k];
     if (config.features.announcement !== undefined) patch.features.announcement = str(config.features.announcement, 240);
+  }
+  if (config.whatsapp) {
+    patch.whatsapp = {};
+    for (const k of ['display_number', 'template_name', 'template_lang']) if (config.whatsapp[k] !== undefined) patch.whatsapp[k] = str(config.whatsapp[k], 60);
   }
   if (config.limits) {
     patch.limits = {};
@@ -194,6 +199,13 @@ r.post('/test/:target', h(async (req, res) => {
     const id = await need('razorpay_key_id'), sec = await need('razorpay_key_secret');
     const x = await T('https://api.razorpay.com/v1/payment_links?count=1', { headers: { Authorization: 'Basic ' + Buffer.from(id + ':' + sec).toString('base64') } });
     if (!x.ok) throw httpErr(400, 'Razorpay rejected these keys'); info = 'Razorpay keys OK' + (id.startsWith('rzp_test') ? ' (test mode)' : '');
+  } else if (t === 'whatsapp') {
+    const tok = await need('whatsapp_access_token'), pid = await need('whatsapp_phone_number_id');
+    const x = await T(`https://graph.facebook.com/v21.0/${encodeURIComponent(pid)}?fields=display_phone_number,verified_name,quality_rating`, { headers: { Authorization: 'Bearer ' + tok } });
+    const d = await x.json().catch(() => ({}));
+    if (!x.ok) throw httpErr(400, d.error?.message || 'WhatsApp rejected the token or phone number id');
+    await S.saveConfig({ whatsapp: { display_number: String(d.display_phone_number || '').replace(/\D/g, '') } });
+    info = `WhatsApp OK: ${d.verified_name || ''} ${d.display_phone_number || ''} (quality ${d.quality_rating || '?'}). Number saved for booking links.`;
   } else if (t === 'google') {
     await need('google_client_id'); await need('google_client_secret'); info = 'Saved. Make sure the redirect URI is added in Google Cloud Console, then try Continue with Google.';
   } else throw httpErr(404, 'Unknown target');

@@ -3,7 +3,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const S = { cfg: {}, sys: {}, token: localStorage.getItem('upness_t'), user: null, list: [], types: {}, bid: +localStorage.getItem('upness_b') || null, tab: 'overview', mode: 'login', ob: { type: null } };
 const b = () => S.list.find(x => x.id === S.bid);
 const T = () => THEMES[(S.mode === 'new' || !b()) ? S.ob.type : b().type] || THEMES.other;
-const tabs = () => { const t = T(); return [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['orders', t.icons.orders, t.vocab.orders], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']]; };
+const tabs = () => { const t = T(); return [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['orders', t.icons.orders, t.vocab.orders], ['automation', '💬', 'WhatsApp'], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']]; };
 
 async function api(path, o = {}) {
   const r = await fetch('/api' + path, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined });
@@ -131,14 +131,46 @@ const views = {
   },
 
   async orders() {
-    const rows = await bapi('/orders'), B = b(), lab = T().vocab.orders;
-    $('#view').innerHTML = `<div class="head"><div><h1>${esc(lab)}</h1><p>Track every order or booking. Create a payment link and send it on WhatsApp.</p></div></div>
-    <form class="panel" id="ordf"><div class="row"><input class="grow" name="customer_name" placeholder="Customer name"><input class="grow" name="customer_phone" placeholder="Phone"><input class="grow" name="amount" type="number" min="0" step="1" placeholder="${esc(T().ph.amount)}"></div><div class="row" style="margin-top:10px"><input class="grow" name="items" placeholder="${esc(T().ph.items)}"><button class="btn">Add</button></div></form>
-    <div class="panel">${rows.length ? rows.map(o => { const msg = `Hi ${o.customer_name || ''}, your ${o.items || 'order'} at ${B.name} - ${inr(o.amount)}.${o.payment_link ? ' Pay here: ' + o.payment_link : ''}`, wa = waLink(o.customer_phone, msg);
-      return `<div class="item"><div class="row"><div class="grow"><b>${esc(o.customer_name || 'Customer')}</b> <span class="mute small">${esc(o.items || '')} · ${ago(o.created_at)}</span></div><b>${inr(o.amount)}</b><span class="pill ${o.payment_status === 'paid' ? 'ok' : 'warn'}">${o.payment_status}</span>
-      <select data-order="${o.id}" style="width:auto">${['pending', 'confirmed', 'completed', 'cancelled'].map(x => `<option ${o.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-      <div class="row" style="margin-top:8px">${o.payment_status !== 'paid' ? `<button class="btn sm ghost" data-act="paylink" data-id="${o.id}">${o.payment_link ? 'New payment link' : 'Create payment link'}</button><button class="btn sm ghost" data-act="paid" data-id="${o.id}">Mark paid</button>` : ''}
-      ${o.payment_link ? `<button class="btn sm ghost" data-act="copy" data-text="${esc(o.payment_link)}">Copy link</button>` : ''}${wa ? `<a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="${wa}">Send on WhatsApp</a>` : ''}<button class="btn sm danger" data-act="del" data-path="/orders/${o.id}">Delete</button></div></div>`; }).join('') : `<p class="empty">No ${esc(lab.toLowerCase())} yet.</p>`}</div>`;
+    const rows = await bapi('/orders'), B = b(), lab = T().vocab.orders, rx = B.type === 'clinic' ? 'Prescription' : 'Visit notes';
+    const when = d => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    $('#view').innerHTML = `<div class="head"><div><h1>${esc(lab)}</h1><p>Bookings and orders from WhatsApp and manual entry. Status changes message the customer automatically.</p></div></div>
+    <form class="panel" id="ordf"><div class="row"><input class="grow" name="customer_name" placeholder="Customer name"><input class="grow" name="customer_phone" placeholder="WhatsApp number"><input class="grow" name="amount" type="number" min="0" step="1" placeholder="${esc(T().ph.amount)}"></div><div class="row" style="margin-top:10px"><input class="grow" name="items" placeholder="${esc(T().ph.items)}"><input class="grow" name="scheduled_at" type="datetime-local" title="Date and time (optional)"></div><div class="row" style="margin-top:10px"><label class="toggle" style="margin:0"><input type="checkbox" name="notify"> Send confirmation on WhatsApp</label><button class="btn">Add</button></div></form>
+    <div class="panel">${rows.length ? rows.map(o => { const wa = waLink(o.customer_phone, `Hi ${o.customer_name || ''}, ${o.items || ''} at ${B.name}${o.payment_link ? '. Pay here: ' + o.payment_link : ''}`), paid = o.payment_status;
+      return `<div class="item"><div class="row"><div class="grow"><b>${esc(o.customer_name || 'Customer')}</b> ${o.source === 'whatsapp' ? '<span class="pill ok">WhatsApp</span>' : ''} <span class="mute small">${esc(o.items || '')} · ${ago(o.created_at)}</span>${o.scheduled_at ? `<br><span class="small">📅 ${esc(when(o.scheduled_at))}</span>` : ''}${o.notes ? `<br><span class="small mute">${esc(o.notes)}</span>` : ''}</div><b>${inr(o.amount)}</b><span class="pill ${paid === 'paid' ? 'ok' : paid === 'partial' ? 'warn' : 'warn'}">${paid}${paid === 'partial' ? ' ' + inr(o.paid_amount) : ''}</span>
+      <select data-order="${o.id}" style="width:auto">${['pending', 'confirmed', 'preparing', 'ready', 'completed', 'cancelled', 'no_show'].map(x => `<option ${o.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+      <div class="row" style="margin-top:8px">${paid !== 'paid' ? `<button class="btn sm ghost" data-act="paylink" data-id="${o.id}">${o.payment_link ? 'New payment link' : 'Create payment link'}</button><button class="btn sm ghost" data-act="paid" data-id="${o.id}">Mark paid</button>` : ''}
+      ${o.scheduled_at ? `<button class="btn sm ghost" data-act="rxopen" data-id="${o.id}">${o.prescription || o.prescription_url ? 'Edit ' : 'Add '}${rx.toLowerCase()}</button>` : ''}${o.payment_link ? `<button class="btn sm ghost" data-act="copy" data-text="${esc(o.payment_link)}">Copy link</button>` : ''}${wa ? `<a class="btn sm ghost" style="text-decoration:none" target="_blank" rel="noopener" href="${wa}">WhatsApp</a>` : ''}<button class="btn sm danger" data-act="del" data-path="/orders/${o.id}">Delete</button></div>
+      ${o.prescription || o.prescription_url ? `<div class="scene" style="grid-template-columns:1fr"><div><b>${esc(rx)}</b>${esc(o.prescription || '')}${o.prescription_url ? `<br><a href="${esc(o.prescription_url)}" target="_blank" rel="noopener">Attached file</a>` : ''}</div></div>` : ''}<div id="rx${o.id}"></div></div>`; }).join('') : `<p class="empty">No ${esc(lab.toLowerCase())} yet.</p>`}</div>`;
+  },
+
+  async automation() {
+    const [d, convs] = await Promise.all([bapi('/wa'), bapi('/wa/conversations')]), w = d.wf, B = b();
+    const hasA = d.kinds.includes('appointment'), hasO = d.kinds.includes('order'), DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const lines = (arr, f) => (arr || []).map(f).join('\n');
+    const T6 = ['greeting', 'confirm', 'reminder', 'completed', 'rx', 'followup'].concat(hasO ? ['order_confirmed', 'order_ready'] : []);
+    $('#view').innerHTML = `<div class="head"><div><h1>WhatsApp automation</h1><p>Customers book, pay and get reminders on WhatsApp. The assistant handles the whole flow for your ${esc((S.types[B.type]?.label || 'business').toLowerCase())}.</p></div></div>
+    <div class="panel"><div class="row"><div class="grow"><h2>${w.enabled ? '🟢 Assistant is ON' : '⚪ Assistant is OFF'}</h2>
+    <p class="small mute" style="margin:4px 0 0">${d.platform ? 'WhatsApp number is connected.' : 'The WhatsApp number is not connected yet. Test chat below works now; real customers can book once the Upness team connects the number.'}</p></div></div>
+    ${d.link ? `<label>Booking link: put it in your Instagram bio, Google profile, posters and website</label><div class="row"><input class="grow" readonly value="${esc(d.link)}"><button class="btn ghost" data-act="copy" data-text="${esc(d.link)}">Copy</button></div>` : `<p class="small">Your business code: <b>${esc(d.slug)}</b> (customers send "Hi ${esc(d.slug)}" to start).</p>`}</div>
+    <div class="grid g2" style="align-items:start"><div class="panel"><h2>Test chat</h2><p class="small mute" style="margin:2px 0 8px">Try the booking as your customer. This creates real test bookings in ${esc(T().vocab.orders)}; delete them after.</p>
+      <div id="simbox" style="height:340px;overflow:auto;background:var(--soft);border-radius:var(--rs);padding:10px"></div>
+      <form id="simf" class="row" style="margin-top:8px"><input class="grow" name="text" placeholder="Type a message" autocomplete="off"><button class="btn">Send</button><button type="button" class="btn ghost" data-act="simreset">Restart</button></form></div>
+    <div class="panel"><h2>Inbox</h2>${convs.length ? convs.map(c => `<div class="item" style="cursor:pointer" data-act="thread" data-phone="${esc(c.phone)}"><div class="row"><b class="grow">${esc(c.name || '+' + c.phone)}</b>${c.human ? '<span class="pill warn">needs you</span>' : ''}<span class="mute small">${ago(c.created_at)}</span></div><div class="small mute">${c.direction === 'in' ? '' : 'You: '}${esc((c.body || '').slice(0, 80))}</div></div>`).join('') : '<p class="empty">No conversations yet.</p>'}<div id="thread"></div></div></div>
+    <form class="panel" id="waf"><h2>Settings</h2>
+    <label class="toggle"><input type="checkbox" name="enabled" ${w.enabled ? 'checked' : ''}> Turn the WhatsApp assistant on</label>
+    <div class="grid g2"><div><label>Opens</label><input name="start" type="time" value="${esc(w.hours.start)}"></div><div><label>Closes</label><input name="end" type="time" value="${esc(w.hours.end)}"></div>
+    <div><label>Break from (optional)</label><input name="bstart" type="time" value="${esc(w.break?.start || '')}"></div><div><label>Break to</label><input name="bend" type="time" value="${esc(w.break?.end || '')}"></div></div>
+    <label>Working days</label><div class="row">${DAYS.map((n, i) => `<label class="toggle" style="margin:0"><input type="checkbox" name="day${i + 1}" ${w.days.includes(i + 1) ? 'checked' : ''}> ${n}</label>`).join('')}</div>
+    ${hasA ? `<div class="grid g2"><div><label>Slot length (minutes)</label><input name="slot_minutes" type="number" min="5" max="240" value="${w.slot_minutes}"></div><div><label>Bookings per slot (staff / tables)</label><input name="capacity" type="number" min="1" max="50" value="${w.capacity}"></div>
+    <div><label>Minimum notice (minutes)</label><input name="lead_minutes" type="number" min="0" value="${w.lead_minutes}"></div><div><label>Payment for bookings</label><select name="pay_timing"><option value="none" ${w.pay_timing === 'none' ? 'selected' : ''}>No online payment</option><option value="before" ${w.pay_timing === 'before' ? 'selected' : ''}>Advance before the visit</option><option value="after" ${w.pay_timing === 'after' ? 'selected' : ''}>Fee link after the visit</option></select></div>
+    <div><label>Advance % (when advance)</label><input name="advance_pct" type="number" min="0" max="100" value="${w.advance_pct}"></div><div><label>Hold unpaid slot (minutes)</label><input name="hold_minutes" type="number" min="15" value="${w.hold_minutes}"></div>
+    <div><label>Reminders before visit (minutes, comma separated)</label><input name="reminders" value="${esc((w.reminders || []).join(', '))}"></div><div><label>Follow-up after (hours)</label><input name="followup_hours" type="number" min="1" value="${w.followup_hours}"></div></div>
+    <label>${B.type === 'restaurant' ? 'Table party sizes' : 'Services'}, one per line: name | price | minutes</label><textarea name="services" rows="4">${esc(lines(w.services, s => `${s.name} | ${s.price || 0} | ${s.minutes || ''}`))}</textarea>` : `<div class="grid g2"><div><label>Follow-up after (hours)</label><input name="followup_hours" type="number" min="1" value="${w.followup_hours}"></div><div><label>Hold unpaid order (minutes)</label><input name="hold_minutes" type="number" min="15" value="${w.hold_minutes}"></div></div>`}
+    ${hasO ? `<div class="grid g2"><div><label>Order payment</label><select name="order_pay"><option value="online" ${w.order_pay === 'online' ? 'selected' : ''}>Online (payment link)</option><option value="cod" ${w.order_pay === 'cod' ? 'selected' : ''}>Cash on delivery or pickup</option></select></div><div></div></div><label>Menu or catalogue, one per line: name | price</label><textarea name="catalog" rows="6">${esc(lines(w.catalog, s => `${s.name} | ${s.price}`))}</textarea>` : ''}
+    <label>Address shown in confirmations</label><input name="address" value="${esc(w.address)}">
+    <details style="margin-top:12px"><summary><b>Customer messages</b> (optional, use {name} {business} {service} {date} {time} {amount} {link})</summary>${T6.map(k => `<label>${k.replace(/_/g, ' ')}</label><textarea name="tpl_${k}" rows="3" placeholder="${esc(d.defaults[k])}">${esc(d.saved.templates?.[k] || '')}</textarea>`).join('')}</details>
+    <button class="btn" style="margin-top:14px">Save automation</button></form>`;
+    S.sim = []; simRender(); simSend({ text: 'Hi ' + d.slug });
   },
 
   async audience() {
@@ -181,6 +213,17 @@ function mediaHtml(c) {
   const m = c.media || {}, v = m.video;
   return `<div class="media">${(m.images || []).map(i => `<a href="${esc(i.url)}" target="_blank" rel="noopener"><img src="${esc(i.url)}" alt="AI image" loading="lazy"></a>`).join('')}${v?.state === 'ready' ? `<video controls playsinline src="${esc(v.url)}"></video>` : ''}</div>${v?.state === 'failed' ? `<p class="small" style="color:var(--rose)">Video failed: ${esc(v.error)}</p>` : ''}`;
 }
+const SIM_PHONE = '919000000001';
+function simRender() {
+  const box = $('#simbox'); if (!box) return;
+  box.innerHTML = (S.sim || []).map(m => m.me ? `<div style="text-align:right;margin:6px 0"><span class="pill" style="background:var(--blue);color:var(--onblue)">${esc(m.me)}</span></div>` : `<div style="margin:6px 0;max-width:92%"><div style="background:var(--card);border:1px solid var(--line);border-radius:var(--rs);padding:8px 10px;white-space:pre-wrap">${esc(m.msg.text || (m.msg.type === 'document' ? '📎 ' + (m.msg.caption || 'file') : ''))}</div>${m.msg.buttons ? `<div class="row" style="margin-top:4px">${m.msg.buttons.map(([id, t]) => `<button class="btn sm ghost" data-act="simbtn" data-id="${esc(id)}" data-label="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}${m.msg.rows ? `<div style="margin-top:4px;border:1px solid var(--line);border-radius:var(--rs);background:var(--card)">${m.msg.rows.map(([id, t, ds]) => `<div class="small" style="padding:7px 10px;border-top:1px solid var(--line);cursor:pointer" data-act="simbtn" data-id="${esc(id)}" data-label="${esc(t)}"><b>${esc(t)}</b>${ds ? ` <span class="mute">${esc(ds)}</span>` : ''}</div>`).join('')}</div>` : ''}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+async function simSend(o) {
+  if (o.label || o.text) S.sim.push({ me: o.label || o.text }); simRender();
+  try { const r = await bapi('/wa/simulate', { method: 'POST', body: { phone: SIM_PHONE, text: o.button ? '' : o.text, button: o.button || null } }); r.out.forEach(m => S.sim.push({ msg: m })); if (r.paused) S.sim.push({ msg: { type: 'text', text: '(Assistant is paused while a human replies. Type MENU to resume.)' } }); } catch (e) { toast(e.message, true); }
+  simRender();
+}
 let pollT = null;
 function pollVideos(rows) {
   clearTimeout(pollT);
@@ -192,6 +235,17 @@ function pollVideos(rows) {
   }, 7000);
 }
 const acts = {
+  simbtn(el) { simSend({ button: el.dataset.id, label: el.dataset.label }); },
+  simreset() { S.sim = []; simSend({ text: 'Hi ' + (b().slug || '') }); },
+  async thread(el) {
+    const ms = await bapi('/wa/messages?phone=' + el.dataset.phone);
+    $('#thread').innerHTML = `<div class="panel" style="margin-top:12px;background:var(--soft)"><h3>+${esc(el.dataset.phone)}</h3><div style="max-height:260px;overflow:auto">${ms.map(m => `<div class="small" style="margin:6px 0;${m.direction === 'out' ? 'text-align:right' : ''}"><span class="pill ${m.status === 'not_sent' ? 'bad' : ''}">${m.direction === 'out' ? 'You/Bot' : 'Customer'}${m.status === 'not_sent' ? ' · not delivered' : ''}</span><br>${esc(m.body)}</div>`).join('')}</div>
+      <form id="replyf" data-phone="${esc(el.dataset.phone)}" class="row" style="margin-top:8px"><input class="grow" name="text" placeholder="Reply as yourself (pauses the assistant for 2 hours)" required><button class="btn sm">Send</button></form></div>`;
+  },
+  rxopen(el) {
+    const box = $('#rx' + el.dataset.id); if (box.innerHTML) { box.innerHTML = ''; return; }
+    box.innerHTML = `<form id="rxf" data-id="${el.dataset.id}" class="panel" style="margin:10px 0 0;background:var(--soft)"><label>Write it here (sent to the patient on WhatsApp)</label><textarea name="text" rows="4" placeholder="Medicines, dose, instructions..."></textarea><label>Or link to a PDF or image (https://...)</label><input name="url" placeholder="https://"><div class="row" style="margin-top:10px"><button class="btn sm">Save and send on WhatsApp</button></div><p class="small mute">Only what you write is sent. The AI never writes prescriptions or medical advice.</p></form>`;
+  },
   quick(el, e) { e.preventDefault(); S.tab = el.dataset.tab; render(); setTimeout(() => { const v = el.dataset.idea || el.dataset.topic, f = el.dataset.idea ? $('#genf') : el.dataset.topic ? $('#resf') : null; if (f && v) { (f.idea || f.topic).value = v; toast('Filled in. Press the button to run.'); } }, 500); },
   chip(el) { const f = $('#genf'); if (f) { f.idea.value = el.dataset.idea; f.idea.focus(); } },
   logout, toggleauth() { S.mode = S.mode === 'login' ? 'register' : 'login'; render(); },
@@ -237,6 +291,19 @@ document.addEventListener('submit', async e => {
     else if (id === 'ordf') { await bapi('/orders', { method: 'POST', body: fd(f) }); views.orders(); }
     else if (id === 'audf') { await bapi('/audience', { method: 'POST', body: fd(f) }); views.audience(); }
     else if (id === 'setf') { upd(await bapi('', { method: 'PUT', body: fd(f) })); toast('Saved'); render(); }
+    else if (id === 'rxf') { const r = await bapi(`/orders/${f.dataset.id}/prescription`, { method: 'POST', body: { text: f.text.value, url: f.url.value, send: true } }); toast(r.sent ? 'Sent on WhatsApp' : 'Saved (no phone number on this booking, so nothing was sent)'); views.orders(); }
+    else if (id === 'replyf') { const r = await bapi('/wa/send', { method: 'POST', body: { phone: f.dataset.phone, text: f.text.value } }); toast(r.sent ? 'Sent' : 'Saved, but WhatsApp is not connected so it was not delivered', !r.sent); f.text.value = ''; }
+    else if (id === 'simf') { const t = f.text.value.trim(); if (t) { f.text.value = ''; await simSend({ text: t }); } }
+    else if (id === 'waf') {
+      const d = fd(f), days = [1, 2, 3, 4, 5, 6, 7].filter(n => f['day' + n].checked), ln = v => String(v || '').split('\n').map(x => x.trim()).filter(Boolean).map(x => x.split('|').map(p => p.trim()));
+      const body = { enabled: f.enabled.checked, hours: { start: d.start, end: d.end }, break: { start: d.bstart || '', end: d.bend || '' }, days, address: d.address, followup_hours: d.followup_hours, hold_minutes: d.hold_minutes };
+      for (const k of ['slot_minutes', 'capacity', 'lead_minutes', 'advance_pct', 'pay_timing', 'order_pay']) if (d[k] !== undefined) body[k] = d[k];
+      if (d.reminders !== undefined) body.reminders = d.reminders.split(',').map(x => +x.trim()).filter(Boolean);
+      if (d.services !== undefined) body.services = ln(d.services).map(p => ({ name: p[0], price: p[1], minutes: p[2] }));
+      if (d.catalog !== undefined) body.catalog = ln(d.catalog).map(p => ({ name: p[0], price: p[1] }));
+      body.templates = {}; Object.keys(d).filter(k => k.startsWith('tpl_')).forEach(k => { if (d[k].trim()) body.templates[k.slice(4)] = d[k]; });
+      await bapi('/wa', { method: 'PUT', body }); toast('Automation saved'); views.automation();
+    }
     else if (id === 'pwf') { await api('/auth/password', { method: 'POST', body: fd(f) }); f.reset(); toast('Password changed'); }
   });
 });

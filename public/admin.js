@@ -7,12 +7,14 @@ const AGENTS = {
   research: ['Research agent', 'Trends, keywords, competitor gaps. Gemini + Google Search grounding recommended'],
   content: ['Content studio', 'Short-video scripts and captions'],
   leads: ['Lead agent', 'Scores leads and writes WhatsApp follow-ups'],
-  growth: ['Growth agent', '7-day follower and review plans']
+  growth: ['Growth agent', '7-day follower and review plans'],
+  chat: ['WhatsApp concierge', 'Answers customer questions and reads free-text food orders on WhatsApp. Use a fast, cheap model']
 };
 const KEYS = [
   ['AI providers', [['openrouter_api_key', 'OpenRouter API key', 'openrouter', 'Routes every section to any model'], ['gemini_api_key', 'Google Gemini API key', 'gemini', 'Research with Google Search grounding'], ['anthropic_api_key', 'Anthropic API key (optional fallback)', 'anthropic', '']]],
   ['Media and voice', [['fal_api_key', 'fal.ai API key', 'fal', 'AI images and video clips'], ['elevenlabs_api_key', 'ElevenLabs API key', 'elevenlabs', 'Voiceovers']]],
-  ['Search and payments', [['serper_api_key', 'Serper (Google search) key, optional', 'serper', ''], ['razorpay_key_id', 'Razorpay key id', null, ''], ['razorpay_key_secret', 'Razorpay key secret', 'razorpay', 'Payment links settle to this Razorpay account']]],
+  ['Search and payments', [['serper_api_key', 'Serper (Google search) key, optional', 'serper', ''], ['razorpay_key_id', 'Razorpay key id', null, ''], ['razorpay_key_secret', 'Razorpay key secret', 'razorpay', 'Payment links settle to this Razorpay account'], ['razorpay_webhook_secret', 'Razorpay webhook secret', null, 'Lets payments confirm bookings automatically']]],
+  ['WhatsApp (Meta Cloud API)', [['whatsapp_phone_number_id', 'Phone number ID', null, 'Meta for Developers → WhatsApp → API setup'], ['whatsapp_access_token', 'Permanent access token', 'whatsapp', 'System user token with whatsapp_business_messaging permission'], ['whatsapp_app_secret', 'App secret', null, 'Used to verify that webhooks really come from Meta'], ['whatsapp_verify_token', 'Webhook verify token', null, 'Any string you choose. Paste the same string in Meta']]],
   ['Google sign-in (OAuth 2.0)', [['google_client_id', 'Google OAuth client ID', null, ''], ['google_client_secret', 'Google OAuth client secret', 'google', '']]]
 ];
 
@@ -116,8 +118,12 @@ const V = {
 
   async keys() {
     const s = await api('/admin/settings'); A.cache.settings = s; const st = s.secrets;
-    $('#view').innerHTML = head('Credentials', 'API keys live here only. Users never see or enter keys. Stored encrypted.') + `<form id="kf">${KEYS.map(([g, items]) => `<div class="panel"><h2>${g}</h2>${items.map(([k, label, test, note]) => `<div class="row" style="margin-top:10px"><div class="grow"><label>${label} ${st[k].set ? `<span class="pill ok">set (${st[k].source}) ${esc(st[k].hint)}</span>` : '<span class="pill">not set</span>'}</label><input name="${k}" type="${k.includes('client_id') || k === 'razorpay_key_id' ? 'text' : 'password'}" placeholder="${st[k].set ? 'Leave empty to keep, type to replace' : 'Paste key'}" autocomplete="off"></div>
+    $('#view').innerHTML = head('Credentials', 'API keys live here only. Users never see or enter keys. Stored encrypted.') + `<form id="kf">${KEYS.map(([g, items]) => `<div class="panel"><h2>${g}</h2>${items.map(([k, label, test, note]) => `<div class="row" style="margin-top:10px"><div class="grow"><label>${label} ${st[k].set ? `<span class="pill ok">set (${st[k].source}) ${esc(st[k].hint)}</span>` : '<span class="pill">not set</span>'}</label><input name="${k}" type="${k.includes('client_id') || k === 'razorpay_key_id' || k === 'whatsapp_phone_number_id' ? 'text' : 'password'}" placeholder="${st[k].set ? 'Leave empty to keep, type to replace' : 'Paste key'}" autocomplete="off"></div>
       ${test ? `<button type="button" class="btn sm ghost" data-act="testkey" data-t="${test}" style="margin-top:22px">Test</button>` : ''}${st[k].source === 'admin' ? `<button type="button" class="btn sm danger" data-act="clearkey" data-k="${k}" style="margin-top:22px">Remove</button>` : ''}</div>${note ? `<div class="small mute">${note}</div>` : ''}<div class="res" id="rk-${test || k}"></div>`).join('')}
+      ${g.startsWith('WhatsApp') ? `<div style="margin-top:14px"><label>Webhook callback URL (paste in Meta → WhatsApp → Configuration, subscribe to "messages")</label><div class="row"><input class="grow mono" readonly value="${esc(s.base_url)}/api/webhooks/whatsapp"><button type="button" class="btn ghost sm" data-act="copy" data-text="${esc(s.base_url)}/api/webhooks/whatsapp">Copy</button></div></div>
+      <div class="grid g2"><div><label>Display number (auto-filled by Test)</label><input name="wa_display_number" value="${esc(s.config.whatsapp?.display_number || '')}" placeholder="919876543210"></div><div><label>Fallback template name (optional)</label><input name="wa_template_name" value="${esc(s.config.whatsapp?.template_name || '')}" placeholder="upness_update"></div><div><label>Template language</label><input name="wa_template_lang" value="${esc(s.config.whatsapp?.template_lang || 'en')}"></div></div>
+      <p class="small mute">WhatsApp only allows free-form messages within 24 hours of the customer's last message. Reminders and follow-ups later than that need an approved template: create a utility template whose body is just {{1}} and put its name above.</p>` : ''}
+      ${g.startsWith('Search') ? `<div style="margin-top:14px"><label>Razorpay webhook URL (event: payment_link.paid)</label><div class="row"><input class="grow mono" readonly value="${esc(s.base_url)}/api/webhooks/razorpay"><button type="button" class="btn ghost sm" data-act="copy" data-text="${esc(s.base_url)}/api/webhooks/razorpay">Copy</button></div></div>` : ''}
       ${g.startsWith('Google') ? `<div style="margin-top:14px"><label>Authorized redirect URI (add this in Google Cloud Console → Credentials → OAuth client)</label><div class="row"><input class="grow mono" readonly value="${esc(s.google_redirect_uri)}"><button type="button" class="btn ghost sm" data-act="copy" data-text="${esc(s.google_redirect_uri)}">Copy</button></div></div>` : ''}</div>`).join('')}
     <button class="btn">Save credentials</button></form>`;
   },
@@ -229,7 +235,7 @@ document.addEventListener('submit', async e => {
       const media = {}; for (const k of ['image_model', 'image_size', 'video_model', 'elevenlabs_voice', 'elevenlabs_model']) media[k] = f[k].value;
       await api('/admin/settings', { method: 'PUT', body: { config: { routes, media } } }); toast('AI settings saved');
     }
-    else if (id === 'kf') { await api('/admin/settings', { method: 'PUT', body: { secrets: collectKeys(f) } }); toast('Credentials saved'); V.keys(); }
+    else if (id === 'kf') { await api('/admin/settings', { method: 'PUT', body: { secrets: collectKeys(f), config: { whatsapp: { display_number: f.wa_display_number?.value, template_name: f.wa_template_name?.value, template_lang: f.wa_template_lang?.value } } } }); toast('Credentials saved'); V.keys(); }
     else if (id === 'pf') {
       await api('/admin/settings', { method: 'PUT', body: { config: { features: { signup_enabled: f.signup_enabled.checked, google_signup: f.google_signup.checked, maintenance: f.maintenance.checked, announcement: f.announcement.value }, limits: { ai_calls_per_user_per_day: f.ai_calls_per_user_per_day.value, max_businesses_per_user: f.max_businesses_per_user.value } } } });
       toast('Platform settings saved');
