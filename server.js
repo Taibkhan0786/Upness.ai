@@ -618,6 +618,22 @@ migrate().then(bootstrapAdmin).then(() => {
   startScheduler();
   app.listen(port, () => {
     console.log('Upness.ai running on :' + port);
+    // Self-keepalive: Render free plan spins the service down after 15 min without traffic,
+    // and the first request after wake-up gets a 502. Ping ourselves every 10 min to stay up.
+    // Uses PUBLIC_URL when set, else the host of the last real request (works even if PUBLIC_URL is unset).
+    // Set KEEPALIVE=0 to disable (e.g. on paid plans where it is unnecessary).
+    if (process.env.KEEPALIVE !== '0') {
+      let lastHost = process.env.PUBLIC_URL || '';
+      app.use((req, res, next) => { if (!lastHost) lastHost = `${req.protocol}://${req.get('host')}`; next(); });
+      const ping = () => {
+        if (!lastHost) return; // no host known yet - nothing to ping
+        fetch(lastHost.replace(/\/$/, '') + '/healthz', { signal: AbortSignal.timeout(30000) })
+          .then(r => { if (!r.ok) console.warn('keepalive ping returned', r.status); })
+          .catch(e => console.warn('keepalive ping failed:', e.message));
+      };
+      setInterval(ping, 10 * 60 * 1000).unref();
+      console.log('keepalive: every 10 min' + (lastHost ? ' -> ' + lastHost + '/healthz' : ' (host learned from first request)'));
+    }
     if (process.env.AUTO_HEAL_MODELS !== '0') setTimeout(() => require('./lib/llm').heal().then(r => console.log('AI model heal', JSON.stringify(r.map(x => x.section + ':' + (x.ok ? (x.switched ? 'switched->' + x.provider + '/' + x.model : 'ok') : 'FAILED'))))).catch(e => console.error('heal', e.message)), 20000);
     if (process.env.SELFTEST_ON_BOOT === '1') setTimeout(() => require('./lib/selftest').run({ deep: process.env.SELFTEST_DEEP === '1' }), 8000);
   });
