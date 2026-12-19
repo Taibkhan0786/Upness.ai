@@ -127,7 +127,8 @@ const V = {
     const c = s.config, m = c.media, st = s.secrets;
     $('#view').innerHTML = head('AI agents', 'Each section runs on its own model. Pick provider and model per agent; if one fails the next configured provider takes over.') + `
     <datalist id="dl-openrouter">${orm.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</datalist><datalist id="dl-gemini">${gm.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</datalist><datalist id="dl-anthropic"><option value="claude-sonnet-5-5"><option value="claude-opus-5-5"><option value="claude-haiku-5-5"></datalist>
-    <form id="aif">${Object.entries(AGENTS).map(([k, [n, d]]) => { const r = c.routes[k]; return `<div class="agent" data-sec="${k}"><div class="t"><h3>${n}</h3><button type="button" class="btn sm ghost" data-act="testsec" data-sec="${k}">Test</button></div><p class="small mute" style="margin:0 0 8px">${d}</p>
+    <div class="panel"><div class="row"><div class="grow"><h2>Automatic failover</h2><p class="small mute" style="margin:2px 0 0">If a model is retired, unavailable or errors out, the AI tries your backup models, then models it finds live from OpenRouter / Gemini / Anthropic, finishes the job, and saves the working model for that agent.</p></div><button class="btn" data-act="healall">Check and auto-fix all agents</button></div><div id="healres"></div></div>
+    <form id="aif"><div class="panel"><h3>Backup models (tried in this order)</h3><p class="small mute" style="margin:2px 0 8px">One per line: provider | model, for example openrouter | openai/gpt-4o-mini</p><textarea name="backups" rows="4">${esc((c.backups || []).map(b => `${b.provider} | ${b.model}`).join('\n'))}</textarea></div>${Object.entries(AGENTS).map(([k, [n, d]]) => { const r = c.routes[k]; return `<div class="agent" data-sec="${k}"><div class="t"><h3>${n}</h3><button type="button" class="btn sm ghost" data-act="testsec" data-sec="${k}">Test</button></div><p class="small mute" style="margin:0 0 8px">${d}${r.auto ? ` <span class="pill warn" title="The previous model stopped working, so the AI switched by itself">auto-switched from ${esc(r.auto.from)}</span>` : ''}</p>
       <div class="row"><div><label>Provider</label><select name="${k}_provider" data-prov="${k}">${['openrouter', 'gemini', 'anthropic'].map(p => `<option ${p === r.provider ? 'selected' : ''} value="${p}">${p}</option>`).join('')}</select></div>
       <div class="grow"><label>Model</label><input name="${k}_model" list="dl-${r.provider}" value="${esc(r.model)}" autocomplete="off"></div>
       <label class="toggle" style="margin-top:22px"><input type="checkbox" name="${k}_grounding" ${r.grounding ? 'checked' : ''}> Google Search grounding (Gemini)</label></div><div class="res" id="res-${k}"></div></div>`; }).join('')}
@@ -220,6 +221,13 @@ const act = {
   async udel(el) { if (!confirm('Delete this user and ALL their businesses and data? This cannot be undone.')) return; await busy(el, async () => { await api('/admin/users/' + el.dataset.id, { method: 'DELETE' }); toast('User deleted'); V.users(); }); },
   async runbiz(el) { await busy(el, async () => { const r = await api(`/admin/businesses/${el.dataset.id}/run`, { method: 'POST' }); toast('Autopilot: ' + r.status); V.biz(); }); },
   async delbiz(el) { if (!confirm('Delete this business and all its data?')) return; await busy(el, async () => { await api('/admin/businesses/' + el.dataset.id, { method: 'DELETE' }); V.biz(); }); },
+  async healall(el) {
+    await busy(el, async () => {
+      const r = await api('/admin/models/heal', { method: 'POST' });
+      $('#healres').innerHTML = tbl(['Agent', 'Result', 'Model in use'], r.map(x => `<tr><td>${esc(x.section)}</td><td><span class="pill ${x.ok ? 'ok' : 'bad'}">${x.ok ? (x.switched ? 'fixed' : 'ok') : 'FAILED'}</span> <span class="small mute">${esc(x.ok ? (x.switched ? 'switched from ' + x.switched.from : '') : x.error)}</span></td><td class="mono">${esc(x.ok ? x.provider + ' / ' + x.model : '-')}</td></tr>`));
+      toast(r.every(x => x.ok) ? 'All agents are working' : 'Some agents could not be fixed. See details.', !r.every(x => x.ok));
+    });
+  },
   async closeplan() { $('#plandetail').innerHTML = ''; },
   async testsec(el) {
     const box = $('#res-' + el.dataset.sec), f = $('#aif'), k = el.dataset.sec;
@@ -290,7 +298,8 @@ document.addEventListener('submit', async e => {
     else if (id === 'aif') {
       const routes = {}; for (const k of Object.keys(AGENTS)) routes[k] = routeFrom(f, k);
       const media = {}; for (const k of ['image_provider', 'image_model', 'image_size', 'fal_image_model', 'fal_image_size', 'video_mode', 'video_model', 'openai_video_style', 'elevenlabs_voice', 'elevenlabs_model']) media[k] = f[k].value;
-      await api('/admin/settings', { method: 'PUT', body: { config: { routes, media } } }); toast('AI settings saved');
+      const backups = String(f.backups.value || '').split('\n').map(x => x.split('|').map(p => p.trim())).filter(p => p[0] && p[1]).map(p => ({ provider: p[0].toLowerCase(), model: p[1] }));
+      await api('/admin/settings', { method: 'PUT', body: { config: { routes, media, backups } } }); toast('AI settings saved');
     }
     else if (id === 'kf') { await api('/admin/settings', { method: 'PUT', body: { secrets: collectKeys(f) } }); toast('Credentials saved'); V.keys(); }
     else if (id === 'planf') {

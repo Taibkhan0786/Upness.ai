@@ -594,6 +594,7 @@ migrate().then(bootstrapAdmin).then(() => {
   startScheduler();
   app.listen(port, () => {
     console.log('Upness.ai running on :' + port);
+    if (process.env.AUTO_HEAL_MODELS !== '0') setTimeout(() => require('./lib/llm').heal().then(r => console.log('AI model heal', JSON.stringify(r.map(x => x.section + ':' + (x.ok ? (x.switched ? 'switched->' + x.provider + '/' + x.model : 'ok') : 'FAILED'))))).catch(e => console.error('heal', e.message)), 20000);
     if (process.env.SELFTEST_ON_BOOT === '1') setTimeout(() => require('./lib/selftest').run({ deep: process.env.SELFTEST_DEEP === '1' }), 8000);
   });
 }).catch(e => { console.error('Startup failed:', e.message); process.exit(1); });

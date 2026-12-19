@@ -142,9 +142,10 @@ r.put('/settings', h(async (req, res) => {
     for (const sec of SECTIONS) {
       const x = config.routes[sec]; if (!x) continue;
       if (!PROVIDERS.includes(x.provider)) throw httpErr(400, 'Bad provider for ' + sec);
-      patch.routes[sec] = { provider: x.provider, model: str(x.model, 120) || llm.DEFAULT_MODEL[x.provider], grounding: !!x.grounding && x.provider === 'gemini' };
+      patch.routes[sec] = { provider: x.provider, model: str(x.model, 120) || llm.DEFAULT_MODEL[x.provider], grounding: !!x.grounding && x.provider === 'gemini', auto: null };
     }
   }
+  if (Array.isArray(config.backups)) patch.backups = config.backups.filter(b => b && PROVIDERS.includes(b.provider) && str(b.model, 120)).slice(0, 8).map(b => ({ provider: b.provider, model: str(b.model, 120) }));
   if (config.media) {
     patch.media = {};
     for (const k of ['image_provider', 'image_model', 'image_size', 'fal_image_model', 'fal_image_size', 'video_mode', 'video_model', 'openai_video_style', 'elevenlabs_voice', 'elevenlabs_model']) if (config.media[k] !== undefined) patch.media[k] = str(config.media[k], 300);
@@ -163,6 +164,9 @@ r.put('/settings', h(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Check every agent; broken ones are switched to a working model automatically.
+r.post('/models/heal', h(async (req, res) => res.json(await llm.heal())));
+
 // Connection tests
 r.post('/test/:target', h(async (req, res) => {
   const t = req.params.target, T = (url, opt = {}) => fetch(url, { signal: AbortSignal.timeout(20000), ...opt });
@@ -170,7 +174,8 @@ r.post('/test/:target', h(async (req, res) => {
   const t0 = Date.now(); let info = '';
   if (SECTIONS.includes(t)) {
     let x; try { x = await llm.test(t); } catch (e) { throw httpErr(400, e.message); }
-    return res.json({ ok: true, info: `${x.provider} / ${x.model} answered in ${x.ms} ms: ${x.reply}` });
+    const sw = x.switched ? ` AUTO-SWITCHED from ${x.switched.from}${x.switched.permanent ? ' (it is no longer available, so the new model was saved for this agent)' : ' (temporary problem, will retry the original later)'}.` : '';
+    return res.json({ ok: true, info: `${x.provider} / ${x.model} answered in ${x.ms} ms.${sw}` });
   }
   if (t === 'openrouter') {
     const d = await (await T('https://openrouter.ai/api/v1/auth/key', { headers: { Authorization: 'Bearer ' + await need('openrouter_api_key') } })).json();
