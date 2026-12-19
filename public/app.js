@@ -3,7 +3,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const S = { cfg: {}, sys: {}, token: localStorage.getItem('upness_t'), user: null, list: [], types: {}, bid: +localStorage.getItem('upness_b') || null, tab: 'overview', mode: 'login', ob: { type: null } };
 const b = () => S.list.find(x => x.id === S.bid);
 const T = () => THEMES[(S.mode === 'new' || !b()) ? S.ob.type : b().type] || THEMES.other;
-const tabs = () => { const t = T(); const medical = ['clinic', 'hospital'].includes((S.mode === 'new' ? S.ob.type : b()?.type)); const base = [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['bookings', '📅', medical ? 'Appointments' : 'Bookings'], ['orders', t.icons.orders, t.vocab.orders]]; if (medical) base.push(['prescriptions', '💊', 'Prescriptions']); base.push(['notes', '📝', 'Notes'], ['whatsapp', '💬', 'WhatsApp'], ['instagram', '📸', 'Instagram'], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']); return base; };
+const tabs = () => { const t = T(); const medical = ['clinic', 'hospital'].includes((S.mode === 'new' ? S.ob.type : b()?.type)); const base = [['overview', '🏠', 'Overview'], ['leads', t.icons.leads, t.vocab.leads], ['bookings', '📅', medical ? 'Appointments' : 'Bookings'], ['orders', t.icons.orders, t.vocab.orders]]; if (medical) base.push(['prescriptions', '💊', 'Prescriptions']); base.push(['notes', '📝', 'Notes'], ['whatsapp', '💬', 'WhatsApp'], ['instagram', '📸', 'Social'], ['research', '🔎', 'Research'], ['marketing', t.icons.marketing, t.vocab.marketing], ['audience', '📈', 'Audience'], ['autopilot', '🚀', 'Autopilot'], ['settings', '⚙️', 'Settings']); return base; };
 
 async function api(path, o = {}) {
   const r = await fetch('/api' + path, { method: o.method || 'GET', headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined });
@@ -28,6 +28,8 @@ function logout() { localStorage.removeItem('upness_t'); S.token = null; S.user 
 async function boot() {
   const qs = new URLSearchParams(location.search);
   if (location.hash.startsWith('#token=')) { S.token = location.hash.slice(7); localStorage.setItem('upness_t', S.token); }
+  if (location.hash === '#instagram=connected') toast('📸 Instagram connected!');
+  if (location.hash === '#facebook=connected') toast('👍 Facebook page connected!');
   const err = qs.get('error'); if (qs.get('signup')) S.mode = 'register';
   if (location.hash || location.search) history.replaceState(null, '', '/app');
   S.cfg = await api('/public/config').catch(() => ({}));
@@ -175,21 +177,34 @@ const views = {
   },
 
   async instagram() {
-    const d = await bapi('/instagram'), c = d.connection, B = b();
+    const B = b();
+    const [ig, fb] = await Promise.all([bapi('/instagram'), bapi('/facebook')]);
+    const c = ig.connection, f = fb.connection;
     const prof = c ? `<div class="igcard"><div class="row"><div>${c.profile_pic ? `<img src="${esc(c.profile_pic)}" alt="" class="igpic">` : `<div class="igpic igpic-ph">📸</div>`}</div>
       <div class="grow"><b>@${esc(c.username)}</b>${c.full_name ? ` <span class="mute small">· ${esc(c.full_name)}</span>` : ''}<br>
       <span class="mute small">${c.account_type ? esc(c.account_type) + ' account · ' : ''}${c.provider === 'oauth' ? 'connected via Instagram login' : 'connected manually'}${c.followers != null ? ' · ' + Number(c.followers).toLocaleString('en-IN') + ' followers' : ''}${c.media_count != null ? ' · ' + c.media_count + ' posts' : ''}</span></div>
       <span class="pill ${c.status === 'connected' ? 'ok' : 'warn'}">${esc(c.status)}</span></div></div>` : '<p class="empty">No Instagram account connected yet.</p>';
-    $('#view').innerHTML = `<div class="head"><div><h1>Instagram</h1><p>Apna Instagram business account connect kariye — followers track honge, reels ready-to-post banengi aur growth plan aapke account ke hisaab se banega.</p></div></div>
-    <div class="panel"><h2>Connected account</h2>${prof}
+    const fprof = f ? `<div class="igcard"><div class="row"><div>${f.profile_pic ? `<img src="${esc(f.profile_pic)}" alt="" class="igpic">` : `<div class="igpic igpic-fb">👍</div>`}</div>
+      <div class="grow"><b>${esc(f.page_name || f.username || '')}</b>${f.username ? ` <span class="mute small">· fb.com/${esc(f.username)}</span>` : ''}<br>
+      <span class="mute small">${f.category ? esc(f.category) + ' · ' : ''}${f.provider === 'oauth' ? 'connected via Facebook login' : 'connected manually'}${f.followers != null ? ' · ' + Number(f.followers).toLocaleString('en-IN') + ' likes/followers' : ''}</span></div>
+      <span class="pill ${f.status === 'connected' ? 'ok' : 'warn'}">${esc(f.status)}</span></div></div>` : '<p class="empty">No Facebook page connected yet.</p>';
+    $('#view').innerHTML = `<div class="head"><div><h1>Social media</h1><p>Instagram aur Facebook — dono yahan. Account connect kariye, followers track honge, reels ready-to-post banengi aur growth plan aapke account ke hisaab se banega.</p></div></div>
+    <div class="panel"><h2>📸 Instagram</h2>${prof}
     ${c ? `<div class="row" style="margin-top:10px"><a class="btn sm ghost" style="text-decoration:none" href="https://instagram.com/${esc(c.username)}" target="_blank" rel="noopener">Open profile</a><button class="btn sm ghost" data-act="igrefresh">Refresh stats</button><button class="btn sm danger" data-act="igdisconnect">Disconnect</button></div>` : ''}</div>
-    <div class="panel"><h2>Connect your Instagram</h2>
+    <div class="panel"><h2>👍 Facebook page</h2>${fprof}
+    ${f ? `<div class="row" style="margin-top:10px">${f.page_url ? `<a class="btn sm ghost" style="text-decoration:none" href="${esc(f.page_url)}" target="_blank" rel="noopener">Open page</a>` : ''}<button class="btn sm ghost" data-act="fbrefresh">Refresh stats</button><button class="btn sm danger" data-act="fbdisconnect">Disconnect</button></div>` : ''}</div>
+    <div class="panel"><h2>Connect your accounts</h2>
+    <div class="grid g2">
+    <div><h3 style="margin-top:0">Instagram</h3>
     <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px" href="${esc(`/api/b/${S.bid}/instagram/connect?token=${encodeURIComponent(S.token || '')}`)}">📸 Login with Instagram</a>
-    <p class="small mute" style="text-align:center;margin:0 0 12px">— or add it manually —</p>
-    <form id="igf"><div class="row"><input class="grow" name="username" placeholder="@yourbusiness (Instagram username)" value="${esc(c?.username && c.provider === 'manual' ? c.username : '')}" required><button class="btn">Connect</button></div>
-    <p class="small mute" style="margin-top:8px">Login with Instagram se profile automatic sync hota hai. Manual connect sirf username store karta hai (public profile info best-effort fetch hoti hai) — dono mein reels, captions aur hashtags sab features milte hain.</p></form></div>
+    <form id="igf"><div class="row"><input class="grow" name="username" placeholder="@yourbusiness" value="${esc(c?.username && c.provider === 'manual' ? c.username : '')}" required><button class="btn sm">Connect</button></div>
+    <p class="small mute" style="margin-top:8px">Login with Instagram se profile automatic sync hota hai. Manual connect sirf username store karta hai — dono mein sab features milte hain.</p></form></div>
+    <div><h3 style="margin-top:0">Facebook</h3>
+    <a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px" href="${esc(`/api/b/${S.bid}/facebook/connect?token=${encodeURIComponent(S.token || '')}`)}">👍 Login with Facebook</a>
+    <form id="fbf"><div class="row"><input class="grow" name="page" placeholder="facebook.com/yourpage ya page name" value="${esc(f?.username && f.provider === 'manual' ? f.username : '')}" required><button class="btn sm">Connect</button></div>
+    <p class="small mute" style="margin-top:8px">Login with Facebook se page list, followers aur category automatic sync hote hain. Manual connect sirf page URL store karta hai.</p></form></div></div></div>
     <div class="panel"><h2>Kya milega connect karne ke baad</h2>
-    <p class="small">• Reels page par har script ke saath <b>direct Instagram caption + hashtags copy</b> button<br>• Audience tab mein Instagram followers apne aap track (<b>${esc(B.name)}</b> ke liye)<br>• Growth plan aapke handle ke public stats ke hisaab se<br>• Booking page ka link Instagram bio mein daalne ke liye ready</p></div>`;
+    <p class="small">• Reels page par har script ke saath <b>direct Instagram caption + hashtags copy</b> button<br>• Audience tab mein Instagram aur Facebook followers apne aap track (<b>${esc(B.name)}</b> ke liye)<br>• Growth plan aapke handles ke public stats ke hisaab se<br>• Booking page ka link Instagram bio aur Facebook page par daalne ke liye ready</p></div>`;
   },
 
   async leads() {
@@ -219,7 +234,7 @@ const views = {
     $('#view').innerHTML = `<div class="head"><div><h1>${esc(T().vocab.marketing)}</h1><p>Short-video scripts (Reels / Shorts) written for your business. Film on your phone, add the voiceover, post.</p></div></div>
     <form class="panel row" id="genf"><input class="grow" name="idea" placeholder="Idea (optional) - leave empty and AI picks from research"><select name="count" style="width:auto"><option>1</option><option selected>3</option><option>5</option></select><button class="btn">Generate videos</button></form>
     <div class="chips">${T().ideas.map(i => `<button type="button" class="btn sm ghost" data-act="chip" data-idea="${esc(i)}">${esc(i)}</button>`).join('')}</div>
-    ${rows.length ? rows.map(c => { const s = c.script || {}; return `<div class="panel"><div class="row"><h3 class="grow">${esc(c.title)}</h3><span class="pill">${esc(c.platform || '')}</span><select data-content="${c.id}" style="width:auto">${['draft', 'ready', 'scheduled', 'posted'].map(x => `<option ${c.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    ${rows.length ? rows.map(c => { const s = c.script || {}; return `<div class="panel" data-cid="${c.id}"><div class="row"><h3 class="grow">${esc(c.title)}</h3><span class="pill">${esc(c.platform || '')}</span><select data-content="${c.id}" style="width:auto">${['draft', 'ready', 'scheduled', 'posted'].map(x => `<option ${c.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
     <p><b>Hook:</b> ${esc(s.hook)}</p>${(s.scenes || []).map((x, i) => `<div class="scene"><div><b>Scene ${i + 1} - film</b>${esc(x.visual)}</div><div><b>Voiceover</b>${esc(x.voiceover)}<br><span class="mute small">On screen: ${esc(x.caption)}</span></div></div>`).join('')}
     <p><b>CTA:</b> ${esc(s.cta)}</p><p class="small mute">${esc((s.hashtags || []).join(' '))}</p><p class="small">${esc(s.post_caption)}</p>
     <div class="row"><button class="btn sm ghost" data-act="copy" data-text="${esc([s.post_caption, (s.hashtags || []).join(' ')].filter(Boolean).join('\n\n'))}">Copy caption</button>${S.sys.voice ? `<button class="btn sm ghost" data-act="voice" data-id="${c.id}">Make voiceover</button>` : ''}${S.sys.media ? `<button class="btn sm ghost" data-act="image" data-id="${c.id}">AI cover image</button><button class="btn sm ghost" data-act="video" data-id="${c.id}" ${c.media?.video?.state === 'processing' ? 'disabled' : ''}>${c.media?.video?.state === 'processing' ? 'Video rendering...' : 'AI video clip'}</button>` : ''}<button class="btn sm danger" data-act="del" data-path="/content/${c.id}">Delete</button></div><div class="aud" id="aud${c.id}"></div>${mediaHtml(c)}</div>`; }).join('') : '<div class="panel empty">No videos yet. Generate your first three.</div>'}`;
@@ -291,19 +306,57 @@ async function loadSlotsInto(sel, date) {
 }
 
 // ---------- events ----------
+const KB = n => Number(n || 0) > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(Number(n || 0) / 1024) + ' KB';
 function mediaHtml(c) {
   const m = c.media || {}, v = m.video;
-  return `<div class="media">${(m.images || []).map(i => `<a href="${esc(i.url)}" target="_blank" rel="noopener"><img src="${esc(i.url)}" alt="AI image" loading="lazy"></a>`).join('')}${v?.state === 'ready' ? `<video controls playsinline src="${esc(v.url)}"></video>` : ''}</div>${v?.state === 'failed' ? `<p class="small" style="color:var(--rose)">Video failed: ${esc(v.error)}</p>` : ''}`;
+  let html = '';
+  // render progress (live): scene images -> voiceover -> video compose
+  if (v?.state === 'processing') {
+    const total = v.total || (v.scenes || []).length || 1, done = v.done || 0;
+    const pct = v.step === 'compose' ? 92 : v.step === 'voice' ? 78 : Math.min(70, Math.round(done / total * 70) + (v.rendered ? 6 : 0));
+    const steps = [['images', `Images ${done}/${total}`], ['voice', 'Voiceover'], ['compose', 'Video ban rahi hai']];
+    html += `<div class="vrender" id="vprog-${c.id}"><div class="vrow"><b>🎬 Video render ho rahi hai…</b><span class="mute small">${pct}%</span></div>
+    <div class="vbar"><div style="width:${pct}%"></div></div>
+    <div class="vrow">${steps.map(([k, l]) => `<span class="vstep ${v.step === k ? 'on' : (steps.findIndex(s => s[0] === v.step) > steps.findIndex(s => s[0] === k) ? 'done' : '')}">${l}</span>`).join('')}</div>
+    <p class="small mute" style="margin:6px 0 0">Scene images ban rahe hain, phir voiceover judta hai aur ffmpeg se vertical MP4 compile hoti hai. 1-4 minute lag sakte hain — page khula chhod dijiye.</p></div>`;
+  }
+  // finished video preview + download
+  if (v?.state === 'ready' && v.url) {
+    html += `<div class="vrender" style="background:var(--tint);border-color:var(--blue)">
+    <div class="vrow" style="justify-content:space-between"><b>✅ Video ready</b><span class="mute small">${v.size ? KB(v.size) : ''} · vertical MP4</span></div>
+    <video controls playsinline preload="metadata" src="${esc(v.url)}"></video>
+    <div class="vrow" style="margin-top:8px"><a class="btn sm" style="text-decoration:none" download="reel-${c.id}.mp4" href="${esc(v.url)}">⬇ Download video</a><button class="btn sm ghost" data-act="copy" data-text="${esc(location.origin + v.url)}">Copy link</button></div></div>`;
+  }
+  if (v?.state === 'failed') html += `<div class="vrender" style="border-color:var(--rose)"><b>⚠️ Video failed:</b> <span class="small">${esc(v.error)}</span></div>`;
+  html += `<div class="media">${(m.images || []).map(i => `<a href="${esc(i.url)}" target="_blank" rel="noopener" title="Scene ${i.scene != null ? i.scene + 1 : ''} image"><img src="${esc(i.url)}" alt="AI image" loading="lazy"></a>`).join('')}</div>`;
+  return html;
 }
 let pollT = null;
 function pollVideos(rows) {
   clearTimeout(pollT);
   pollT = setTimeout(async () => {
     if (S.tab !== 'marketing') return;
-    let again = false;
-    for (const c of rows.filter(x => x.media?.video?.state === 'processing')) { try { const n = await bapi(`/content/${c.id}/video/status`); if (n.media?.video?.state !== 'processing') again = true; } catch { } }
-    if (again) views.marketing(); else pollVideos(rows);
-  }, 7000);
+    let refresh = false;
+    for (const c of rows.filter(x => x.media?.video?.state === 'processing')) {
+      try {
+        const n = await bapi(`/content/${c.id}/video/status`);
+        const v = n.media?.video;
+        if (v?.state !== 'processing') { refresh = true; continue; } // ready/failed -> rerender view
+        // live-progress: patch the progress box in place, no full re-render (keeps scroll position)
+        const box = document.getElementById('vprog-' + c.id);
+        if (box && n.media) {
+          const m2 = { ...c, media: n.media };
+          const tmp = document.createElement('div'); tmp.innerHTML = mediaHtml(m2).split('<div class="media"')[0];
+          const fresh = tmp.firstElementChild;
+          if (fresh && (fresh.querySelector('.vbar>div')?.style.width !== box.querySelector('.vbar>div')?.style.width)) box.replaceWith(fresh);
+          // new scene image arrived -> append silently
+          const imgs = n.media.images || [], have = document.querySelectorAll(`.panel [data-cid="${c.id}"] .media img`).length;
+          if (imgs.length && imgs.length !== have) refresh = true;
+        } else if (!box) refresh = true; // progress box missing (submit happened elsewhere) -> rerender
+      } catch { }
+    }
+    if (refresh) views.marketing(); else pollVideos(rows);
+  }, 5000);
 }
 const acts = {
   quick(el, e) { e.preventDefault(); S.tab = el.dataset.tab; render(); setTimeout(() => { const v = el.dataset.idea || el.dataset.topic, f = el.dataset.idea ? $('#genf') : el.dataset.topic ? $('#resf') : null; if (f && v) { (f.idea || f.topic).value = v; toast('Filled in. Press the button to run.'); } }, 500); },
@@ -316,9 +369,11 @@ const acts = {
   idea(el, e) { e.preventDefault(); S.tab = 'marketing'; render(); setTimeout(() => { const f = $('#genf'); if (f) { f.idea.value = el.dataset.idea; toast('Idea added. Press Generate videos.'); } }, 400); },
   async voice(el) { await busy(el, async () => { const r = await fetch(`/api/b/${S.bid}/content/${el.dataset.id}/voice`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error((await r.json()).error); const u = URL.createObjectURL(await r.blob()); $('#aud' + el.dataset.id).innerHTML = `<audio controls autoplay src="${u}" style="width:100%;margin-top:8px"></audio><a class="small" download="voiceover.mp3" href="${u}">Download mp3</a>`; }); },
   async image(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/image`, { method: 'POST', body: {} }); views.marketing(); }); },
-  async video(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/video`, { method: 'POST' }); toast('Video render shuru — scene images ban rahe hain, phir voiceover aur video compile hoga. 1-4 minute lag sakte hain.'); views.marketing(); }); },
+  async video(el) { await busy(el, async () => { await bapi(`/content/${el.dataset.id}/video`, { method: 'POST' }); toast('Video render shuru — progress neeche dikhega. 1-4 minute lag sakte hain.'); views.marketing(); }); },
   async igrefresh(el) { await busy(el, async () => { await bapi('/instagram/refresh', { method: 'POST' }); toast('Instagram stats refreshed'); views.instagram(); }); },
   async igdisconnect(el) { if (!confirm('Disconnect this Instagram account?')) return; await busy(el, async () => { await bapi('/instagram', { method: 'DELETE' }); toast('Instagram disconnected'); views.instagram(); }); },
+  async fbrefresh(el) { await busy(el, async () => { await bapi('/facebook/refresh', { method: 'POST' }); toast('Facebook stats refreshed'); views.instagram(); }); },
+  async fbdisconnect(el) { if (!confirm('Disconnect this Facebook page?')) return; await busy(el, async () => { await bapi('/facebook', { method: 'DELETE' }); toast('Facebook disconnected'); views.instagram(); }); },
   async paylink(el) { await busy(el, async () => { await bapi(`/orders/${el.dataset.id}/paylink`, { method: 'POST' }); toast('Payment link ready'); views.orders(); }); },
   async paid(el) { await busy(el, async () => { await bapi(`/orders/${el.dataset.id}`, { method: 'PATCH', body: { payment_status: 'paid' } }); views.orders(); }); },
   async plan(el) { await busy(el, async () => { await bapi('/audience/plan', { method: 'POST' }); views.audience(); }); },
@@ -368,6 +423,7 @@ document.addEventListener('change', async e => {
 document.addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, id = f.id;
   if (id === 'igf') { await busy(f.querySelector('button'), async () => { await bapi('/instagram', { method: 'POST', body: { username: f.username.value } }); toast('Instagram connected'); views.instagram(); }); return; }
+  if (id === 'fbf') { await busy(f.querySelector('button'), async () => { await bapi('/facebook', { method: 'POST', body: { page: f.page.value } }); toast('Facebook page connected'); views.instagram(); }); return; }
   const btn = f.querySelector('button:not([type=button])');
   await busy(btn, async () => {
     if (id === 'authf') { const r = await api('/auth/' + (S.mode === 'register' ? 'register' : 'login'), { method: 'POST', body: fd(f) }); S.token = r.token; localStorage.setItem('upness_t', r.token); S.user = r.user; S.list = await api('/businesses'); S.bid = S.list[0]?.id || null; S.mode = 'login'; render(); }

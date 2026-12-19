@@ -203,6 +203,9 @@ r.post('/test/:target', h(async (req, res) => {
   } else if (t === 'instagram') {
     await need('instagram_client_id'); await need('instagram_client_secret');
     info = 'Saved. Add the redirect URI (shown on the user Instagram tab) in your Instagram app settings.';
+  } else if (t === 'facebook') {
+    await need('facebook_client_id'); await need('facebook_client_secret');
+    info = 'Saved. Add the redirect URI (shown on the user Facebook tab) in your Facebook app settings (Facebook Login for Business).';
   } else if (t === 'serper') {
     const x = await T('https://google.serper.dev/account', { headers: { 'X-API-KEY': await need('serper_api_key') } });
     if (!x.ok) throw httpErr(400, 'Invalid Serper key'); info = 'Serper key OK';

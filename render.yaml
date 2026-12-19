@@ -22,4 +22,4 @@ services:
       - key: ADMIN_PASSWORD      # enter it when Render asks during setup (never store it in this public repo)
         sync: false
       # All API keys (OpenRouter, Gemini, OpenAI, ElevenLabs, fal.ai, Razorpay, Google OAuth,
-      # Instagram app) are entered in the Admin panel -> Credentials, not here.
+      # Instagram + Facebook app) are entered in the Admin panel -> Credentials, not here.

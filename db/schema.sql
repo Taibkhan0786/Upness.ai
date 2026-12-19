@@ -113,6 +113,16 @@ create table if not exists instagram_connections(
   status text default 'connected', last_check timestamptz, last_check_note text,
   created_at timestamptz default now(), updated_at timestamptz default now());
 
+-- ---------- Facebook page (business owner connects their page) ----------
+create table if not exists facebook_connections(
+  business_id int primary key references businesses(id) on delete cascade,
+  provider text default 'manual',              -- 'oauth' (Facebook login) | 'manual'
+  page_id text, username text, page_name text, page_url text,
+  category text, profile_pic text, description text, followers int,
+  token text, token_type text,                 -- long-lived page token (oauth mode)
+  status text default 'connected', last_check timestamptz, last_check_note text,
+  created_at timestamptz default now(), updated_at timestamptz default now());
+
 -- ---------- media files (AI images / rendered videos stored in DB, served via /m/:token) ----------
 create table if not exists media_files(
   id bigserial primary key,

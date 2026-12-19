@@ -14,7 +14,8 @@ const KEYS = [
   ['Media and voice', [['fal_api_key', 'fal.ai API key (optional fallback)', 'fal', 'AI images and video clips (used when OpenAI fails or is not set)'], ['elevenlabs_api_key', 'ElevenLabs API key', 'elevenlabs', 'Voiceovers']]],
   ['Search and payments', [['serper_api_key', 'Serper (Google search) key, optional', 'serper', ''], ['razorpay_key_id', 'Razorpay key id', null, ''], ['razorpay_key_secret', 'Razorpay key secret', 'razorpay', 'Payment links settle to this Razorpay account']]],
   ['Google sign-in (OAuth 2.0)', [['google_client_id', 'Google OAuth client ID', null, ''], ['google_client_secret', 'Google OAuth client secret', 'google', '']]],
-  ['Instagram login (optional)', [['instagram_client_id', 'Instagram app client ID', null, 'For "Login with Instagram" on the user Instagram tab'], ['instagram_client_secret', 'Instagram app client secret', 'instagram', 'Without this, users can still connect manually with @username']]]
+  ['Instagram login (optional)', [['instagram_client_id', 'Instagram app client ID', null, 'For "Login with Instagram" on the user Instagram tab'], ['instagram_client_secret', 'Instagram app client secret', 'instagram', 'Without this, users can still connect manually with @username']]],
+  ['Facebook page login (optional)', [['facebook_client_id', 'Facebook app client ID (App ID)', null, 'For "Login with Facebook" on the user Facebook tab'], ['facebook_client_secret', 'Facebook app client secret', 'facebook', 'Without this, users can still connect manually with the page URL']]]
 ];
 
 async function api(path, o = {}) {

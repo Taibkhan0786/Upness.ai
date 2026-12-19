@@ -262,7 +262,9 @@ app.get('/api/b/:bid/content/:id/video/status', auth, biz, h(async (req, res) =>
       where id=$1 and business_id=$2 and (media->'video'->>'rendered')::text is distinct from 'true' returning id`,
       [c.id, req.biz.id]);
     if (!claim.rows.length) return res.json(c); // someone else is already rendering
-    let media = { ...c.media, video: { ...v, rendered: true } };
+    // progress is persisted after every step so parallel polls (and the marketing view) can show it live
+    let media = { ...c.media, video: { ...v, rendered: true, step: 'images', done: 0, total: (v.scenes || []).length } };
+    const upd = () => q('update content set media=$2 where id=$1', [c.id, JSON.stringify(media)]);
     try {
       const imgs = [];
       for (const [i, sc] of (v.scenes || []).entries()) {
@@ -270,18 +272,23 @@ app.get('/api/b/:bid/content/:id/video/status', auth, biz, h(async (req, res) =>
         const img = await int.image(p);
         imgs.push(img);
         const iurl = await int.saveMedia(req.biz.id, c.id, 'image', i, img.mime, img.buf);
-        media.images = [...(media.images || []), { url: iurl, scene: i }].slice(-8);
+        media = { ...media, images: [...(media.images || []), { url: iurl, scene: i }].slice(-8), video: { ...media.video, done: i + 1 } };
+        await upd();
       }
       let voiceBuf = null;
-      if (v.voiceText) { try { voiceBuf = await int.voice(v.voiceText); } catch (e) { console.error('render voice:', e.message); } }
+      if (v.voiceText) {
+        media = { ...media, video: { ...media.video, step: 'voice' } }; await upd();
+        try { voiceBuf = await int.voice(v.voiceText); } catch (e) { console.error('render voice:', e.message); }
+      }
+      media = { ...media, video: { ...media.video, step: 'compose' } }; await upd();
       const out = await int.composeVideo({ images: imgs, per: v.per || 4, voiceBuf });
       const url = await int.saveMedia(req.biz.id, c.id, 'video', null, out.mime, out.buf);
-      media.video = { state: 'ready', url, mode: 'gpt', at: Date.now(), rendered: true };
+      media = { ...media, video: { state: 'ready', url, mode: 'gpt', at: Date.now(), rendered: true, size: out.buf.length } };
     } catch (e) {
       console.error('gpt video render:', e.message);
-      media.video = { state: 'failed', error: String(e.message).slice(0, 200), at: Date.now(), rendered: true };
+      media = { ...media, video: { state: 'failed', error: String(e.message).slice(0, 200), at: Date.now(), rendered: true } };
     }
-    return res.json((await q('update content set media=$2 where id=$1 returning *', [c.id, JSON.stringify(media)])).rows[0]);
+    return res.json((await upd()).rows[0]);
   }
   const r = await int.videoPoll(v);
   if (r.state === 'processing') return res.json(c);
@@ -517,6 +524,23 @@ app.get('/api/b/:bid/instagram/connect', (req, res, next) => {
   next();
 }, auth, biz, (req, res) => ig.oauthStart(req, res, req.biz.id));
 app.delete('/api/b/:bid/instagram', auth, biz, h(async (req, res) => res.json(await ig.disconnect(req.biz.id))));
+
+// ---------- Facebook (business owner connects their page) ----------
+const fb = require('./lib/facebook');
+app.get('/api/b/facebook/callback', (req, res) => fb.oauthCallback(req, res)); // must be above /api/b/:bid routes
+app.get('/api/b/:bid/facebook', auth, biz, h(async (req, res) => res.json({ connection: await fb.connection(req.biz.id) })));
+app.post('/api/b/:bid/facebook', auth, biz, limit('fbs', 30, 3600e3), h(async (req, res) =>
+  res.json({ connection: await fb.saveManual(req.biz.id, req.body?.page || req.body?.username) })));
+app.post('/api/b/:bid/facebook/refresh', auth, biz, limit('fbs', 30, 3600e3), h(async (req, res) => {
+  const c = await fb.connection(req.biz.id);
+  if (!c) throw httpErr(400, 'No Facebook page connected yet');
+  res.json({ connection: await fb.refresh(req.biz.id) });
+}));
+app.get('/api/b/:bid/facebook/connect', (req, res, next) => {
+  if (!req.headers.authorization && req.query.token) req.headers.authorization = 'Bearer ' + String(req.query.token).slice(0, 200);
+  next();
+}, auth, biz, (req, res) => fb.oauthStart(req, res, req.biz.id));
+app.delete('/api/b/:bid/facebook', auth, biz, h(async (req, res) => res.json(await fb.disconnect(req.biz.id))));
 
 // ---------- audience ----------
 app.get('/api/b/:bid/audience', auth, biz, h(async (req, res) => {
